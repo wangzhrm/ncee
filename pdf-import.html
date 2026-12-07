@@ -339,12 +339,18 @@
         '<label for="adminGateUser" style="display:block;font-size:12px;color:#445;margin-bottom:4px">用户名</label>' +
         '<input id="adminGateUser" autocomplete="username" style="width:100%;box-sizing:border-box;padding:6px 9px;border:1px solid #cdd5e0;border-radius:5px;font-size:13px;margin-bottom:10px">' +
         '<label for="adminGatePass" style="display:block;font-size:12px;color:#445;margin-bottom:4px">密码</label>' +
-        '<input id="adminGatePass" type="password" autocomplete="current-password" style="width:100%;box-sizing:border-box;padding:6px 9px;border:1px solid #cdd5e0;border-radius:5px;font-size:13px">' +
+        '<input id="adminGatePass" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" style="width:100%;box-sizing:border-box;padding:6px 9px;border:1px solid #cdd5e0;border-radius:5px;font-size:13px">' +
+        '<label style="display:flex;align-items:center;gap:5px;margin-top:6px;font-size:11px;color:#667085;cursor:pointer"><input id="adminGateShow" type="checkbox">显示密码</label>' +
+        '<div style="font-size:10px;color:#98a2b3;margin-top:3px">若浏览器自动填入旧密码，请清空后手动输入（区分大小写）。</div>' +
         '<div id="adminGateMsg" style="min-height:16px;color:#c53030;font-size:11px;margin-top:6px"></div>' +
         '<button id="adminGateBtn" style="width:100%;background:#16a34a;color:#fff;border:0;border-radius:5px;padding:7px;font-size:13px;cursor:pointer;margin-top:5px">登录</button>' +
         '</div>';
       document.body.appendChild(box);
       document.getElementById('adminGateBtn').addEventListener('click', submit);
+      document.getElementById('adminGateShow').addEventListener('change', e => {
+        const p = document.getElementById('adminGatePass');
+        p.type = e.target.checked ? 'text' : 'password';
+      });
       document.getElementById('adminGatePass').addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
       document.getElementById('adminGateUser').addEventListener('keydown', e => {
         if (e.key === 'Enter') document.getElementById('adminGatePass').focus();
@@ -369,7 +375,8 @@
       unlock();
       resolveGate(true);
     } catch (e) {
-      msg.textContent = '登录失败：' + (e.message || e);
+      const text = (e && e.message) ? e.message : String(e);
+      msg.textContent = '登录失败：' + text + (/用户名或密码错误/.test(text) ? '（请检查大小写/全角，勿用自动填充）' : '');
       btn.disabled = false;
       btn.textContent = '登录';
     }
