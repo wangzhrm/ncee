@@ -1231,6 +1231,16 @@ async function assembleDraft(pageResults, meta, file, pages) {
 // ---------- 渲染 ----------
 function renderList(m) {
   const list = STORE[m];
+  if (m === 'lib') {
+    // 按「PDF 文件 → 第 N 题」升序，和卡片上显示的 importIndex 序号一致
+    const numOf = v => { const n = parseInt(String(v ?? ''), 10); return Number.isFinite(n) ? n : 0; };
+    const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'zh-CN', { numeric: true });
+    list.sort((a, b) =>
+      natCmp(a.fileName, b.fileName) ||
+      ((Number(a.importIndex) || 1e9) - (Number(b.importIndex) || 1e9)) ||
+      ((Number(a.page) || 0) - (Number(b.page) || 0)) ||
+      numOf(a.number) - numOf(b.number));
+  }
   if (m === 'draft') {
     list.sort((a, b) => a.page - b.page);
     // 按 PDF 文件分组编号，供「第 N 题」显示；云端题库用 listQuestions 返回的 importIndex
