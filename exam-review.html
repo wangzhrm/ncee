@@ -1410,10 +1410,14 @@ body.iv-on header, body.iv-on main, body.iv-on .tabs { display:none !important; 
     $('#ivSectionProgress').textContent = '第 ' + (segIdx + 1) + ' / ' + segs.length + ' 部分';
     let body = '';
     if (q.type === 'mc') {
+      const multi = String(q.examPart || '').toLowerCase() === 'multiple';
+      const picked = new Set(String(answers[q.id] || '').toUpperCase().split('').filter(ch => ch >= 'A' && ch <= 'D'));
       body = (q.choices || []).map(c => {
         const lab = c.label || 'A';
-        return '<div class="opt ' + (answers[q.id] === lab ? 'sel' : '') + '" onclick="ivPick(\'' + esc(q.id) + '\',\'' + esc(lab) + '\')">' +
-          '<span class="ltr">' + esc(lab) + '</span><span class="rendered">' + displayText(c.text) + '</span></div>';
+        const selected = multi ? picked.has(String(lab).toUpperCase()) : answers[q.id] === lab;
+        return '<div class="opt ' + (selected ? 'sel' : '') + '" onclick="ivPick(\'' + esc(q.id) + '\',\'' + esc(lab) + '\')">' +
+          '<span class="ltr">' + esc(lab) + (multi ? ' <input type="checkbox" ' + (selected ? 'checked' : '') + ' onclick="event.preventDefault()">' : '') + '</span>' +
+          '<span class="rendered">' + displayText(c.text) + '</span></div>';
       }).join('');
     } else {
       if (frqModeKey !== q.id) {
@@ -1452,7 +1456,16 @@ body.iv-on header, body.iv-on main, body.iv-on .tabs { display:none !important; 
     $('#ivSubmit').classList.toggle('hidden', !last);
   }
   function globalIndex() { let n = 0; for (let i = 0; i < segIdx; i++) n += segs[i].qs.length; return n + qIdx; }
-  window.ivPick = function (id, lab) { answers[id] = lab; renderQuestion(); };
+  window.ivPick = function (id, lab) {
+    const q = curQ();
+    const multi = q && String(q.examPart || '').toLowerCase() === 'multiple';
+    if (!multi) { answers[id] = lab; renderQuestion(); return; }
+    const picked = new Set(String(answers[id] || '').toUpperCase().split('').filter(ch => ch >= 'A' && ch <= 'D'));
+    const L = String(lab).toUpperCase();
+    if (picked.has(L)) picked.delete(L); else picked.add(L);
+    answers[id] = Array.from(picked).sort().join('');
+    renderQuestion();
+  };
   window.ivFlag = function (id, on) { if (on) { if (!flagged.includes(id)) flagged.push(id); } else flagged = flagged.filter(x => x !== id); };
   // 解答题：文字 / 拍照两种作答方式
   window.ivSetFrqMode = function (mode) {

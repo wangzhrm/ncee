@@ -1314,6 +1314,18 @@ function isNceeMc(d) {
     d.nceeType === 'single' || d.nceeType === 'multiple' || d.type === 'mc'));
 }
 
+// 多项选择题判定（以高考题型码为准）
+function isNceeMulti(d) {
+  return !!(d && (d.examPart === 'multiple' || d.nceeType === 'multiple'));
+}
+// 答案字母集合："BC" / "B,C" / "(B)(C)" -> 去重排序后的 "BC"
+function answerLetters(v) {
+  const raw = String(v == null ? '' : v).toUpperCase();
+  const set = new Set();
+  for (const ch of raw) if (ch >= 'A' && ch <= 'D') set.add(ch);
+  return Array.from(set).sort().join('');
+}
+
 function cardHtml(m, i) {
   const d = STORE[m][i];
   const id = `${m}-${i}`;
@@ -1333,11 +1345,13 @@ function cardHtml(m, i) {
       <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'answer')" title="编辑答案源码">编辑代码</button>
     </span>`;
 
+  const multi = isNceeMulti(d);
+  const ansSet = new Set(answerLetters(d.answer_mc).split('').filter(Boolean));
   const choicesHtml = isNceeMc(d)
     ? `<div class="choice-area mc-options">${d.choices.map(c => `
         <label class="choice">
-          <input type="radio" name="ans-${id}" ${!selfCheck && d.answer_mc === c.label ? 'checked' : ''}
-                 onchange="chooseAnswer('${m}', ${i}, '${c.label}')">
+          <input type="${multi ? 'checkbox' : 'radio'}" ${multi ? '' : `name="ans-${id}"`} ${!selfCheck && ansSet.has(String(c.label).toUpperCase()) ? 'checked' : ''}
+                 onchange="${multi ? `toggleAnswer('${m}', ${i}, '${c.label}', this.checked)` : `chooseAnswer('${m}', ${i}, '${c.label}')`}">
           ${esc(c.label)}. <span>${displayText(c.text)}</span>
         </label>`).join('')}</div>
        ${selfCheck ? `<div class="ans-feedback" id="ansFb-${m}-${i}"></div>` : ''}`
@@ -1559,6 +1573,38 @@ async function saveCodeModal() {
   renderList(m);
 }
 
+// 多选题：勾选/取消某个选项，答案按字母集合保存；隐藏答案时为自测，不改动数据
+function toggleAnswer(m, i, label, checked) {
+  const d = STORE[m][i];
+  if (!d || !isNceeMulti(d)) { chooseAnswer(m, i, label); return; }
+  const lab = String(label).toUpperCase();
+  if (m === 'lib' && document.body.classList.contains('hide-answers')) {
+    const key = `self-${m}-${i}`;
+    window.__selfPicks = window.__selfPicks || {};
+    const picked = new Set((window.__selfPicks[key] || '').split('').filter(Boolean));
+    if (checked) picked.add(lab); else picked.delete(lab);
+    window.__selfPicks[key] = answerLetters(Array.from(picked).join(''));
+    const fb = document.getElementById(`ansFb-${m}-${i}`);
+    if (!fb) return;
+    fb.className = 'ans-feedback';
+    const want = answerLetters(d.answer_mc);
+    if (!want) {
+      fb.classList.add('none');
+      fb.textContent = '题库未存正确答案，无法判定';
+    } else if (window.__selfPicks[key] === want) {
+      fb.classList.add('ok');
+      fb.textContent = '✓ 回答正确';
+    } else {
+      fb.classList.add('bad');
+      fb.textContent = '✗ 回答错误，请再试一次';
+    }
+    return;
+  }
+  const picked = new Set(answerLetters(d.answer_mc).split('').filter(Boolean));
+  if (checked) picked.add(lab); else picked.delete(lab);
+  edit(m, i, 'answer_mc', answerLetters(Array.from(picked).join('')));
+}
+
 // 答案隐藏时点选项 = 自测：只对照题库里存的答案判定，不改动任何数据
 function chooseAnswer(m, i, label) {
   if (m === 'lib' && document.body.classList.contains('hide-answers')) {
@@ -1566,10 +1612,10 @@ function chooseAnswer(m, i, label) {
     const fb = document.getElementById(`ansFb-${m}-${i}`);
     if (!fb) return;
     fb.className = 'ans-feedback';
-    if (!d.answer_mc) {
+    if (!answerLetters(d.answer_mc)) {
       fb.classList.add('none');
       fb.textContent = '题库未存正确答案，无法判定';
-    } else if (label === d.answer_mc) {
+    } else if (answerLetters(label) === answerLetters(d.answer_mc)) {
       fb.classList.add('ok');
       fb.textContent = '✓ 回答正确';
     } else {
