@@ -791,10 +791,10 @@ function setEdgeDrawerVisible(visible) {
       </div>
       <div class="row">
         <span class="small muted">高考分区：</span>
-        <label class="chk"><input type="checkbox" class="part" value="1A" checked> 一、单项选择</label>
-        <label class="chk"><input type="checkbox" class="part" value="1B" checked> 二、多项选择</label>
-        <label class="chk"><input type="checkbox" class="part" value="2A" checked> 三、填空题</label>
-        <label class="chk"><input type="checkbox" class="part" value="2B" checked> 四、解答题</label>
+        <label class="chk"><input type="checkbox" class="part" value="single" checked> 一、单项选择</label>
+        <label class="chk"><input type="checkbox" class="part" value="multiple" checked> 二、多项选择</label>
+        <label class="chk"><input type="checkbox" class="part" value="blank" checked> 三、填空题</label>
+        <label class="chk"><input type="checkbox" class="part" value="solution" checked> 四、解答题</label>
         <select id="typeSel" onchange="refreshTiming()"><option value="">题型不限</option><option value="mc">选择题</option><option value="frq">解答题</option></select>
         <select id="calcSel" style="display:none"><option value=""></option></select>
         <button class="primary" onclick="loadPool()">查询题目</button>
@@ -965,7 +965,7 @@ function renderPool() {
         <input type="checkbox" ${selected.has(q.id) ? 'checked' : ''} onchange="toggleSelect('${esc(q.id)}',this.checked)">
         <span class="num">#${esc(q.number)}</span>
         <span class="badge ${q.type === 'mc' ? 'mc' : 'frq'}">${q.type === 'mc' ? '选择题' : '解答题'}</span>
-        <span class="badge">${esc(q.examPart)}</span>
+        <span class="badge">${({single:"单项选择题",multiple:"多项选择题",blank:"填空题",solution:"解答题"})[q.examPart] || q.examPart || "未分类"}</span>
         ${q.sourceName ? `<span class="badge">来源：${esc(q.sourceName)}</span>` : ''}
         <span class="stats">${st}</span>
       </div>

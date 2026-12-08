@@ -117,6 +117,22 @@
   .img-url-row { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
   .img-url-row input { flex: 1; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 </style>
+
+<style>
+/* NCEE v3: 图片框选编辑器 */
+#figEditorModal,#kpOrgModal{z-index:120}
+#figEditorStage{position:relative;display:inline-block;max-width:100%;overflow:auto;background:#f1f5f9}
+#figEditorBox .fh{position:absolute;width:12px;height:12px;background:#fff;border:2px solid #16a34a;border-radius:2px}
+#figEditorBox .fh[data-h=nw]{left:-7px;top:-7px;cursor:nwse-resize}
+#figEditorBox .fh[data-h=ne]{right:-7px;top:-7px;cursor:nesw-resize}
+#figEditorBox .fh[data-h=sw]{left:-7px;bottom:-7px;cursor:nesw-resize}
+#figEditorBox .fh[data-h=se]{right:-7px;bottom:-7px;cursor:nwse-resize}
+.img-url-row input.image-url{flex:1;min-width:220px}
+.fig-tools{margin-top:6px}
+.kpo-list{max-height:42vh;overflow:auto;border:1px solid var(--line,#cbd5e1);border-radius:6px;padding:8px;margin:8px 0}
+.kpo-list label{display:block;padding:4px 2px}
+.kp-merge-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;padding:8px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:6px}
+</style>
 </head>
 <body class="hide-answers">
 
@@ -158,6 +174,10 @@
         <button class="small" id="wordBtn" onclick="document.getElementById('wordFile').click()">上传 Word(.docx)</button>
         <input type="file" id="wordFile" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none" onchange="onWordFilePicked()" />
         <button class="primary" id="runBtn" onclick="runImport()">开始识别</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="small" onclick="openKpOrganize()">整理导入知识点</button>
+        <span class="muted" style="font-size:12px">识别后按小标题分组；可合并高度相似的知识点再入题库</span>
       </div>
       <div id="fileHint" style="font-size:12px;color:#64748b;margin-top:6px">支持 PDF 或 Word(.docx)。请用电子版、公式清晰的文件；Word 会在浏览器内转成图片后，按高考数学规则识别。</div>
       <div id="log"></div>
@@ -257,6 +277,12 @@
   <div class="modal-box" style="width:min(860px,94vw)">
     <div class="row"><b>知识点目录</b><button class="ghost" style="margin-left:auto" onclick="closeKpTree()">关闭</button></div>
     <div id="kpTreeBox" class="kp-tree"><div class="muted">加载中…</div></div>
+    <div class="kp-merge-bar"><b>合并知识点</b>
+      <span class="muted" style="font-size:12px">勾选左侧多个知识点 → 选择保留的一个 → 合并；题目归属会一并转移</span>
+      <select id="kpMergeTarget"></select>
+      <button class="primary small" onclick="mergeBankKps()">合并所选</button>
+      <span id="kpMergeMsg"></span>
+    </div>
   </div>
 </div>
 
@@ -540,7 +566,13 @@ const NCEE_TYPE_LABEL = {
   single: '单选题', multiple: '多选题', blank: '填空题', solution: '解答题',
   mc: '选择题', frq: '解答题'
 };
-const NCEE_PART_TO_INTERNAL = { '一': '1A', '二': '1B', '三': '2A', '四': '2B' };
+const NCEE_PART_LABEL = { single:'单项选择题', multiple:'多项选择题', blank:'填空题', solution:'解答题', unassigned:'未分类' };
+const NCEE_PART_KEYS = ['single','multiple','blank','solution','unassigned'];
+const NCEE_PART_ALIAS = { '一':'single','二':'multiple','三':'blank','四':'solution','1A':'single','1B':'multiple','2A':'blank','2B':'solution' };
+function normalizeNceePart(v) {
+  const s = String(v || '').trim();
+  return NCEE_PART_KEYS.includes(s) ? s : (NCEE_PART_ALIAS[s] || 'unassigned');
+}
 
 let WORD_LIBS_PROMISE = null;
 function loadWordLibs() {
@@ -628,6 +660,7 @@ async function cropFigureFromBase64(pageDataUrl, bbox) {
     if (x2 - x1 < 5 || y2 - y1 < 5) return pageDataUrl;
     const img = new Image();
     img.decoding = 'async';
+    img.crossOrigin = 'anonymous';
     await new Promise((resolve, reject) => {
       img.onload = resolve;
       img.onerror = reject;
@@ -1065,11 +1098,12 @@ async function runImport() {
             delete out.dataUrl;
             figures.push(out);
           }
-          const rawPart = e.examPart || q.part || '';
-          const examPart = NCEE_PART_TO_INTERNAL[rawPart] || rawPart || 'unassigned';
+          const examPart = normalizeNceePart(q.nceeType || q.type || e.examPart || q.part);
           STORE.draft.push({
             page: p,
             fileName: file.name,
+            _pageDataUrl: pageDataUrl,
+            knowledgePointName: String(q.knowledgePoint || '').trim(),
             number: q.number,
             type: q.type,
             nceeType: q.nceeType || (q.type === 'mc' ? 'single' : 'solution'),
@@ -1147,13 +1181,13 @@ function classViewHtml(d, m) {
   const sourceName = d.sourceName || (SOURCES.find(s => s.id === d.sourceId) || {}).name || '';
   const kpName = (d.knowledgePoint && d.knowledgePoint.name) || '';
   const tags = [
-    ['部分', d.examPart && d.examPart !== 'unassigned' ? d.examPart : '未分类'],
+    ['题型', NCEE_PART_LABEL[d.examPart] || '未分类'],
     ['章', ch ? `第${ch.no}章 ${ch.title_zh}` : '未分类'],
     ['节', sec ? `${sec.no} ${sec.title_zh}` : '未分类'],
     ['来源', sourceName || '未分类'],
   ];
   if (d.fileName) tags.push(['PDF文件', d.fileName]);
-  if (m === 'lib') tags.push(['知识点', kpName || '未分类']);
+  tags.push(['知识点', (m === 'lib' ? kpName : (d.knowledgePointName || '')) || '未分类']);
   return `<div class="row gray-bar class-view">` +
     tags.map(([k, v]) => `<span class="tag"><b>${esc(k)}：</b>${esc(v || '未分类')}</span>`).join('') +
     `</div>`;
@@ -1165,8 +1199,8 @@ function cardHtml(m, i) {
   // 识别顺序号：题库来自云端 importIndex，待审阅来自本地 _ordinal
   const ordinal = d.importIndex || d._ordinal;
   const selfCheck = m === 'lib' && document.body.classList.contains('hide-answers');
-  const partOpts = ['1A', '1B', '2A', '2B', 'unassigned'].map(p =>
-    `<option value="${p}" ${d.examPart === p ? 'selected' : ''}>${({ '1A':'一、单项选择','1B':'二、多项选择','2A':'三、填空题','2B':'四、解答题' })[p] || '未分类'}</option>`).join('');
+  const partOpts = NCEE_PART_KEYS.map(p =>
+    `<option value="${p}" ${d.examPart === p ? 'selected' : ''}>${NCEE_PART_LABEL[p]}</option>`).join('');
 
   // 题干/答案的源码按钮：一键复制、弹窗编辑
   const stemBtns = `<span class="code-tools">
@@ -1199,7 +1233,7 @@ function cardHtml(m, i) {
   return `
   <div class="card">
     <div class="meta gray-bar" title="${d.page ? `PDF 第 ${d.page} 页 · ` : ''}${d.number ? `原题号 ${esc(d.number)}` : ''}">
-      ${ordinal ? `第 ${ordinal} 题` : (d.number ? `题号 ${esc(d.number)}` : '未编号')} · ${NCEE_TYPE_LABEL[d.nceeType || d.type] || (d.type === 'mc' ? '选择题' : '解答题')}${d.sourceName ? ` · 来源：${esc(d.sourceName)}` : ''}
+      ${ordinal ? `第 ${ordinal} 题` : (d.number ? `题号 ${esc(d.number)}` : '未编号')} · ${NCEE_PART_LABEL[d.examPart] || NCEE_TYPE_LABEL[d.nceeType || d.type] || '未分类'}${d.sourceName ? ` · 来源：${esc(d.sourceName)}` : ''}
     </div>
 
     ${EDIT_CLASSIFY ? `
@@ -1222,8 +1256,16 @@ function cardHtml(m, i) {
 
     <div class="row gray-bar"><b>题干</b>${stemBtns}</div>
     <div class="rendered">${stemHtml}</div>
+    <div class="row gray-bar fig-tools"><b>题目图片</b>
+      ${(d.figures || []).map((f, j) => `<button class="ghost small" onclick="openFigureEditor('${m}', ${i}, ${j}, 'figures')">调整图 ${j + 1}</button>`).join('')}
+      <button class="ghost small" onclick="openFigureEditor('${m}', ${i}, -1, 'figures')">+ 添加 / 替换图片</button>
+    </div>
 
     ${choicesHtml}
+    ${d.type === 'mc' ? '' : `<div class="row gray-bar fig-tools"><b>解答图片</b>
+      ${(d.answerFigures || []).map((f, j) => `<button class="ghost small" onclick="openFigureEditor('${m}', ${i}, ${j}, 'answerFigures')">调整解答图 ${j + 1}</button>`).join('')}
+      <button class="ghost small" onclick="openFigureEditor('${m}', ${i}, -1, 'answerFigures')">+ 添加 / 替换解答图</button>
+    </div>`}
   </div>`;
 }
 
@@ -1446,12 +1488,184 @@ function removeDraft(i) {
   renderList('draft');
 }
 
+
+// ===== NCEE v3：图片手动框选 / 知识点整理 =====
+const FIG_EDITOR = { m:null, i:null, j:null, kind:'figures', bbox:[100,100,900,900] };
+
+function figList(d, kind) {
+  if (kind === 'answerFigures') return d.answerFigures || (d.answerFigures = []);
+  return d.figures || (d.figures = []);
+}
+function openFigureEditor(m, i, j, kind) {
+  const d = STORE[m][i];
+  const list = figList(d, kind);
+  FIG_EDITOR.m = m; FIG_EDITOR.i = i; FIG_EDITOR.j = j; FIG_EDITOR.kind = kind || 'figures';
+  const f = j >= 0 ? (list[j] || {}) : {};
+  FIG_EDITOR.bbox = Array.isArray(f.bbox) ? f.bbox.slice() : [100,100,900,900];
+  $('#figEditorTitle').textContent = (j >= 0 ? '调整图片 ' + (j + 1) : '添加图片') + (m === 'lib' ? '（题库）' : '（待审阅）');
+  const img = $('#figEditorImg');
+  const src = (m === 'draft' ? d._pageDataUrl : null) || f._pageDataUrl || f.cropDataUrl || f.dataUrl || f.url || '';
+  img.onload = () => drawFigBox();
+  img.src = src || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  $('#figEditorUrl').value = f.url && !/^data:/.test(f.url) ? f.url : '';
+  $('#figEditorMsg').textContent = '';
+  $('#figEditorModal').classList.remove('hidden');
+  drawFigBox(); bindFigDrag();
+}
+function closeFigureEditor() { $('#figEditorModal').classList.add('hidden'); }
+function drawFigBox() {
+  const img = $('#figEditorImg'), box = $('#figEditorBox');
+  if (!img || !img.naturalWidth) return;
+  const w = img.clientWidth || 1, h = img.clientHeight || 1, b = FIG_EDITOR.bbox;
+  box.style.left = (b[0] / 1000 * w) + 'px';
+  box.style.top = (b[1] / 1000 * h) + 'px';
+  box.style.width = ((b[2] - b[0]) / 1000 * w) + 'px';
+  box.style.height = ((b[3] - b[1]) / 1000 * h) + 'px';
+  $('#figEditorBbox').textContent = '框选范围（0-1000 归一化）：' + b.map(v => Math.round(v)).join(', ');
+}
+function bindFigDrag() {
+  const box = $('#figEditorBox');
+  if (box.dataset.bound) return;
+  box.dataset.bound = '1';
+  let mode = null, sx = 0, sy = 0, orig = null;
+  box.addEventListener('pointerdown', e => {
+    const h = e.target.closest('.fh');
+    mode = h ? h.dataset.h : 'move';
+    sx = e.clientX; sy = e.clientY; orig = FIG_EDITOR.bbox.slice();
+    try { box.setPointerCapture(e.pointerId); } catch (_) {}
+    e.preventDefault(); e.stopPropagation();
+  });
+  box.addEventListener('pointermove', e => {
+    if (!mode) return;
+    const img = $('#figEditorImg');
+    const w = img.clientWidth || 1, h = img.clientHeight || 1;
+    const dx = (e.clientX - sx) / w * 1000, dy = (e.clientY - sy) / h * 1000;
+    let [x1, y1, x2, y2] = orig;
+    if (mode === 'move') { x1 += dx; x2 += dx; y1 += dy; y2 += dy; }
+    else {
+      if (mode.indexOf('w') >= 0) x1 += dx;
+      if (mode.indexOf('e') >= 0) x2 += dx;
+      if (mode.indexOf('n') >= 0) y1 += dy;
+      if (mode.indexOf('s') >= 0) y2 += dy;
+    }
+    x1 = Math.max(0, Math.min(990, x1)); y1 = Math.max(0, Math.min(990, y1));
+    x2 = Math.max(x1 + 10, Math.min(1000, x2)); y2 = Math.max(y1 + 10, Math.min(1000, y2));
+    FIG_EDITOR.bbox = [x1, y1, x2, y2];
+    drawFigBox();
+  });
+  const stop = e => { mode = null; try { box.releasePointerCapture(e.pointerId); } catch (_) {} };
+  box.addEventListener('pointerup', stop);
+  box.addEventListener('pointercancel', stop);
+}
+async function saveFigureList() {
+  const { m, i, kind } = FIG_EDITOR;
+  const d = STORE[m][i];
+  const list = figList(d, kind);
+  if (m === 'lib' && d.id) {
+    const patch = kind === 'answerFigures' ? { answerFigures: list } : { figures: list };
+    await call('updateQuestion', { id: d.id, patch });
+    setStatus('图片已保存 · ' + new Date().toLocaleTimeString('zh-CN'));
+  }
+  closeFigureEditor(); renderList(m);
+}
+async function applyFigureCrop() {
+  const { m, i, j, kind } = FIG_EDITOR;
+  const d = STORE[m][i], list = figList(d, kind);
+  const src = $('#figEditorImg').src;
+  try {
+    const cropped = await cropFigureFromBase64(src, FIG_EDITOR.bbox);
+    const f = j >= 0 ? (list[j] || {}) : {};
+    f.bbox = FIG_EDITOR.bbox.slice();
+    f.cropDataUrl = cropped; f.url = cropped;
+    if (m === 'draft' && d._pageDataUrl) f._pageDataUrl = d._pageDataUrl;
+    if (j >= 0) list[j] = f; else list.push(f);
+    await saveFigureList();
+    log('图片已按框选更新（保存入题库时会自动上传到云存储）');
+  } catch (e) { $('#figEditorMsg').textContent = '裁剪失败：' + e.message; }
+}
+async function applyFigureUrl() {
+  const url = $('#figEditorUrl').value.trim();
+  if (!url) return alert('请填写图片 URL');
+  const { m, i, j, kind } = FIG_EDITOR;
+  const list = figList(STORE[m][i], kind);
+  const f = j >= 0 ? (list[j] || {}) : {};
+  f.url = url; f.fileID = ''; delete f.cropDataUrl;
+  if (j >= 0) list[j] = f; else list.push(f);
+  await saveFigureList();
+  log('图片已替换为指定 URL');
+}
+function resetFigureBbox() {
+  const d = STORE[FIG_EDITOR.m][FIG_EDITOR.i], list = figList(d, FIG_EDITOR.kind);
+  const f = FIG_EDITOR.j >= 0 ? (list[FIG_EDITOR.j] || {}) : {};
+  FIG_EDITOR.bbox = Array.isArray(f.bbox) ? f.bbox.slice() : [100,100,900,900];
+  drawFigBox();
+}
+function useWholePage() { FIG_EDITOR.bbox = [0,0,1000,1000]; drawFigBox(); applyFigureCrop(); }
+async function removeFigure() {
+  const { m, i, j, kind } = FIG_EDITOR;
+  if (j < 0) { closeFigureEditor(); return; }
+  figList(STORE[m][i], kind).splice(j, 1);
+  await saveFigureList();
+}
+
+function draftKpCounts() {
+  const cnt = {};
+  STORE.draft.forEach(d => {
+    const n = (d.knowledgePointName || '').trim();
+    if (n) cnt[n] = (cnt[n] || 0) + 1;
+  });
+  return cnt;
+}
+function openKpOrganize() {
+  const cnt = draftKpCounts();
+  const names = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
+  if (!names.length) { alert('还没有识别到知识点小标题。请先识别 PDF / Word。'); return; }
+  $('#kpOrgList').innerHTML = names.map((n, idx) =>
+    `<label><input type="checkbox" class="kpo-check" value="${esc(n)}" ${idx === 0 ? 'checked' : ''}> ${esc(n)} <span class="muted">（${cnt[n]} 题）</span></label>`).join('');
+  $('#kpOrgTarget').innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  $('#kpOrgMsg').textContent = '';
+  $('#kpOrgModal').classList.remove('hidden');
+}
+function closeKpOrganize() { $('#kpOrgModal').classList.add('hidden'); }
+function mergeDraftKps() {
+  const picks = Array.from(document.querySelectorAll('.kpo-check:checked')).map(e => e.value);
+  const target = $('#kpOrgTarget').value;
+  if (!picks.length || !target) return alert('请选择知识点和目标');
+  let moved = 0;
+  STORE.draft.forEach(d => {
+    if (picks.indexOf((d.knowledgePointName || '').trim()) >= 0) { d.knowledgePointName = target; moved++; }
+  });
+  closeKpOrganize(); renderList('draft');
+  log('已将 ' + moved + ' 道题归为知识点「' + target + '」');
+}
+function renameDraftKp() {
+  const sel = $('#kpOrgTarget');
+  const old = sel.value;
+  const next = prompt('把「' + old + '」重命名为：', old);
+  if (!next || !next.trim() || next.trim() === old) return;
+  const name = next.trim();
+  let moved = 0;
+  STORE.draft.forEach(d => {
+    if ((d.knowledgePointName || '').trim() === old) { d.knowledgePointName = name; moved++; }
+  });
+  openKpOrganize();
+  $('#kpOrgMsg').textContent = '已重命名 ' + moved + ' 道题';
+}
+
 // ---------- 保存 ----------
 async function saveAll() {
   $('#saveBtn').disabled = true;
   try {
-    const { saved } = await call('saveQuestions', { questions: STORE.draft });
-    alert(`已保存 ${saved} 题`);
+    const cleanFig = f => { const o = {}; for (const k of Object.keys(f || {})) if (!k.startsWith('_')) o[k] = f[k]; return o; };
+    const payload = STORE.draft.map(d => {
+      const q = {};
+      for (const k of Object.keys(d)) if (!k.startsWith('_')) q[k] = d[k];
+      q.figures = (d.figures || []).map(cleanFig);
+      q.answerFigures = (d.answerFigures || []).map(cleanFig);
+      return q;
+    });
+    const { saved, knowledgePoints } = await call('saveQuestions', { questions: payload });
+    alert(`已保存 ${saved} 题，自动建立 ${knowledgePoints || 0} 个知识点`);
     STORE.draft = [];
     $('#log').textContent = '';
     renderList('draft');
@@ -1799,7 +2013,7 @@ function renderKpTree() {
       if (!pts.length) return '';
       const items = pts.map(p => {
         const body = renderKpMarkdown(p.content) || '<span style="color:#99a">（暂无内容）</span>';
-        return `<details class="kp-item"><summary>${esc(p.name)}<button class="ghost small kp-edit-btn" title="编辑该知识点" onclick="event.preventDefault();event.stopPropagation();openKpEditById('${esc(p.id)}')">✎</button></summary>
+        return `<details class="kp-item"><summary><input type="checkbox" class="kp-merge-check" value="${esc(p.id)}" onclick="event.stopPropagation()" style="margin-right:6px">${esc(p.name)}<button class="ghost small kp-edit-btn" title="编辑该知识点" onclick="event.preventDefault();event.stopPropagation();openKpEditById('${esc(p.id)}')">✎</button></summary>
           <div class="kp-content rendered">${body}</div></details>`;
       }).join('');
       return `<details class="kp-sec"><summary>${esc(s.no)} ${esc(s.title_zh)} <span class="cnt">${pts.length} 个知识点</span></summary>${items}</details>`;
@@ -1809,7 +2023,26 @@ function renderKpTree() {
     html += `<details class="kp-ch"><summary>第${c.no}章 ${esc(c.title_zh)} <span class="cnt">${count} 个知识点</span></summary>${sections}</details>`;
   });
   box.innerHTML = html || '<div class="muted">还没有添加任何知识点。</div>';
+  const all = Object.values(KP_CACHE).flat();
+  const sel = $('#kpMergeTarget');
+  if (sel) sel.innerHTML = all.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   renderMath(box);
+}
+
+async function mergeBankKps() {
+  const ids = Array.from(document.querySelectorAll('.kp-merge-check:checked')).map(e => e.value);
+  const target = $('#kpMergeTarget').value;
+  if (ids.length < 2) return alert('请至少勾选两个知识点');
+  if (!target) return alert('请选择要保留的目标知识点');
+  if (!ids.includes(target)) ids.push(target);
+  const picked = ids.filter(id => id !== target);
+  if (!picked.length) return alert('请勾选除目标外的其他知识点');
+  if (!confirm('将 ' + picked.length + ' 个知识点合并到「' + ($('#kpMergeTarget').selectedOptions[0] || {}).textContent + '」？题目归属会一起转移。')) return;
+  try {
+    const r = await call('knowledgePoints', { action: 'merge', sourceIds: picked, targetId: target });
+    $('#kpMergeMsg').textContent = '已合并 ' + r.deleted + ' 个知识点，转移 ' + r.moved + ' 道题';
+    await loadKnowledgePoints(); renderKpTree(); await loadLibrary();
+  } catch (e) { alert('合并失败：' + e.message); }
 }
 
 async function saveRow(i) {
@@ -1842,5 +2075,40 @@ async function saveRow(i) {
 adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
 </script>
 <button id="answerToggle" class="hidden" type="button" data-tip="显示答案" title="显示 / 隐藏答案；隐藏时可点选项自测" onclick="toggleAnswers()"></button>
+
+<div id="figEditorModal" class="modal hidden" onclick="if(event.target===this) closeFigureEditor()">
+  <div class="panel" style="max-width:940px;width:94vw">
+    <div class="row"><b id="figEditorTitle">调整图片</b><button class="ghost" style="margin-left:auto" onclick="closeFigureEditor()">关闭</button></div>
+    <div class="muted" style="font-size:12px;margin:6px 0">在图上拖动矩形框选要保留的区域，四角可缩放；也可直接粘贴图片 URL 替换。保存入题库时会自动上传到云存储。</div>
+    <div id="figEditorStage"><img id="figEditorImg" style="display:block;max-width:100%">
+      <div id="figEditorBox" style="position:absolute;border:2px solid #16a34a;background:rgba(22,163,74,.12);cursor:move">
+        <i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i>
+      </div>
+    </div>
+    <div class="row" id="figEditorBbox" style="font-size:12px;margin-top:6px"></div>
+    <div class="row" style="margin-top:6px"><input id="figEditorUrl" type="text" placeholder="图片 URL（https://…）" style="flex:1;min-width:240px">
+      <button class="small" onclick="applyFigureUrl()">使用此 URL</button></div>
+    <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+      <button class="primary" onclick="applyFigureCrop()">按框选裁剪</button>
+      <button class="ghost" onclick="useWholePage()">使用整页</button>
+      <button class="ghost" onclick="resetFigureBbox()">恢复原框</button>
+      <button class="ghost" onclick="removeFigure()">删除此图</button>
+      <span id="figEditorMsg" style="color:#c53030;font-size:12px"></span>
+    </div>
+  </div>
+</div>
+<div id="kpOrgModal" class="modal hidden" onclick="if(event.target===this) closeKpOrganize()">
+  <div class="panel" style="max-width:720px;width:92vw">
+    <div class="row"><b>整理导入知识点</b><button class="ghost" style="margin-left:auto" onclick="closeKpOrganize()">关闭</button></div>
+    <div class="muted" style="font-size:12px;margin:6px 0">同一小标题下的题目会自动归为同一知识点。勾选高度相似的知识点，再选择要保留的名称即可合并。</div>
+    <div id="kpOrgList" class="kpo-list"></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <span>保留名称：</span><select id="kpOrgTarget"></select>
+      <button class="primary small" onclick="mergeDraftKps()">合并所选</button>
+      <button class="ghost small" onclick="renameDraftKp()">重命名保留项</button>
+      <span id="kpOrgMsg" style="color:#16a34a;font-size:12px"></span>
+    </div>
+  </div>
+</div>
 </body>
 </html>

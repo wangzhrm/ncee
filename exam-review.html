@@ -949,7 +949,7 @@ function renderDetail() {
       <div class="row">
         <b>第 ${i + 1} 题</b>
         <span class="badge ${q.type === 'mc' ? 'mc' : 'frq'}">${q.type === 'mc' ? '选择题' : '解答题'}</span>
-        <span class="badge">${esc(q.examPart)}</span>
+        <span class="badge">${({single:"单项选择题",multiple:"多项选择题",blank:"填空题",solution:"解答题"})[q.examPart] || q.examPart || "未分类"}</span>
         <span class="badge ${got + 1e-9 >= mx ? 'ok' : 'bad'}">${got} / ${mx}</span>
         <span class="muted small">${s.gradeSource === 'ai' ? 'AI 初评' : s.gradeSource === 'teacher' ? '老师修改' : '自动判定'}</span>
       </div>
@@ -1367,7 +1367,8 @@ body.iv-on header, body.iv-on main, body.iv-on .tabs { display:none !important; 
     } else if (timing && timing.mode === 'custom') {
       segs = [{ label: 'NCEE 高考数学模拟考试', minutes: Math.max(1, Number(timing.minutes) || 120), qs: questions.slice() }];
     } else if (plan && plan.length) {
-      segs = plan.map(s => ({ label: s.label, minutes: s.minutes, qs: questions.filter(q => q.examPart === s.part) }));
+      const normNceePart = v => ({ '1A':'single','1B':'multiple','2A':'blank','2B':'solution','一':'single','二':'multiple','三':'blank','四':'solution' }[v] || v);
+      segs = plan.map(s => ({ label: s.label, minutes: s.minutes, qs: questions.filter(q => normNceePart(q.examPart) === normNceePart(s.part)) }));
       const assigned = new Set(segs.flatMap(s => s.qs.map(q => q.id)));
       const leftovers = questions.filter(q => !assigned.has(q.id));
       if (leftovers.length) segs[segs.length - 1].qs.push(...leftovers);
