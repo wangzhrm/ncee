@@ -127,6 +127,7 @@
 #figEditorBox .fh[data-h=ne]{right:-7px;top:-7px;cursor:nesw-resize}
 #figEditorBox .fh[data-h=sw]{left:-7px;bottom:-7px;cursor:nesw-resize}
 #figEditorBox .fh[data-h=se]{right:-7px;bottom:-7px;cursor:nwse-resize}
+#figEditorPreview{max-width:260px;max-height:150px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;display:block}
 .img-url-row input.image-url{flex:1;min-width:220px}
 .fig-tools{margin-top:6px}
 .kpo-list{max-height:42vh;overflow:auto;border:1px solid var(--line,#cbd5e1);border-radius:6px;padding:8px;margin:8px 0}
@@ -1103,7 +1104,7 @@ async function runImport() {
             page: p,
             fileName: file.name,
             _pageDataUrl: pageDataUrl,
-            knowledgePointName: String(q.knowledgePoint || '').trim(),
+            knowledgePointName: normalizeKpTitle(q.knowledgePoint),
             number: q.number,
             type: q.type,
             nceeType: q.nceeType || (q.type === 'mc' ? 'single' : 'solution'),
@@ -1489,6 +1490,17 @@ function removeDraft(i) {
 }
 
 
+// ===== NCEE v4：知识点标题清洗 =====
+function normalizeKpTitle(raw) {
+  let s = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (/^(重难拓展|培优突破|关键能力提升|核心素养聚焦)$/.test(s)) return '';
+  s = s.replace(/^(?:考向|题型|考点|类型|角度|方法|技巧|模型|专题|例)\s*(?:[0-9]+|[一二三四五六七八九十百]+)\s*(?:[、.．:：\-—]|\s|$)+/, '');
+  s = s.replace(/^[（(]?\s*(?:[0-9]+|[一二三四五六七八九十百]+)\s*[）)]\s*/, '');
+  s = s.replace(/^(?:[0-9]+|[一二三四五六七八九十百]+)\s*[、.．:：]\s*/, '');
+  return s.replace(/[\s、.．:：\-—]+$/, '').trim();
+}
+
 // ===== NCEE v3：图片手动框选 / 知识点整理 =====
 const FIG_EDITOR = { m:null, i:null, j:null, kind:'figures', bbox:[100,100,900,900] };
 
@@ -1522,6 +1534,18 @@ function drawFigBox() {
   box.style.width = ((b[2] - b[0]) / 1000 * w) + 'px';
   box.style.height = ((b[3] - b[1]) / 1000 * h) + 'px';
   $('#figEditorBbox').textContent = '框选范围（0-1000 归一化）：' + b.map(v => Math.round(v)).join(', ');
+  updateFigPreview();
+}
+function updateFigPreview() {
+  const img = $('#figEditorImg'), pv = $('#figEditorPreview');
+  if (!img || !pv || !img.naturalWidth) return;
+  const b = FIG_EDITOR.bbox;
+  const sx = Math.floor(b[0] / 1000 * img.naturalWidth);
+  const sy = Math.floor(b[1] / 1000 * img.naturalHeight);
+  const sw = Math.max(1, Math.ceil((b[2] - b[0]) / 1000 * img.naturalWidth));
+  const sh = Math.max(1, Math.ceil((b[3] - b[1]) / 1000 * img.naturalHeight));
+  pv.width = sw; pv.height = sh;
+  try { pv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh); } catch (_) {}
 }
 function bindFigDrag() {
   const box = $('#figEditorBox');
@@ -1580,7 +1604,8 @@ async function applyFigureCrop() {
     if (m === 'draft' && d._pageDataUrl) f._pageDataUrl = d._pageDataUrl;
     if (j >= 0) list[j] = f; else list.push(f);
     await saveFigureList();
-    log('图片已按框选更新（保存入题库时会自动上传到云存储）');
+    log('✓ 图片已按框选保存（入题库时会自动上传到云存储）');
+    setStatus('✓ 图片已保存 · ' + new Date().toLocaleTimeString('zh-CN'));
   } catch (e) { $('#figEditorMsg').textContent = '裁剪失败：' + e.message; }
 }
 async function applyFigureUrl() {
@@ -2086,10 +2111,14 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
       </div>
     </div>
     <div class="row" id="figEditorBbox" style="font-size:12px;margin-top:6px"></div>
+    <div class="row" style="margin-top:6px;gap:12px;align-items:flex-start">
+      <div><b style="font-size:12px">框选预览：</b><canvas id="figEditorPreview"></canvas></div>
+      <span class="muted" style="font-size:12px">上图绿色框内区域即为将保存的图片；拖动或缩放框后预览会实时更新。</span>
+    </div>
     <div class="row" style="margin-top:6px"><input id="figEditorUrl" type="text" placeholder="图片 URL（https://…）" style="flex:1;min-width:240px">
       <button class="small" onclick="applyFigureUrl()">使用此 URL</button></div>
     <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
-      <button class="primary" onclick="applyFigureCrop()">按框选裁剪</button>
+      <button class="primary" onclick="applyFigureCrop()">✓ 确认框选并保存</button>
       <button class="ghost" onclick="useWholePage()">使用整页</button>
       <button class="ghost" onclick="resetFigureBbox()">恢复原框</button>
       <button class="ghost" onclick="removeFigure()">删除此图</button>
