@@ -572,8 +572,8 @@ function wrapBareLatex(text) {
   s = s.replace(/\\left[\s\S]*?\\right/g, m => hold(`$${m}$`));
   // 4) 其余裸命令整体加 $...$；用 [a-zA-Z]+ 一次吃完整命令名，避免 \left 被 \le 截成 $\le$ft
   s = s.replace(/\\[a-zA-Z]+(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*/g, m => hold(`$${m}$`));
-  // 还原保护段
-  s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => holds[Number(n)]);
+  // 还原保护段：公式里的 < > 必须转义，否则 $x<y<z$ 会被浏览器当成 HTML 标签吞掉
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => String(holds[Number(n)]).replace(/</g, '&lt;').replace(/>/g, '&gt;'));
   // 极限下标强制显示在 lim 正下方：\lim_{...} → \lim\limits_{...}（已带 limits 的跳过）
   s = s.replace(/\\lim(?!\\limits)\s*_/g, m => m.replace(/_/, '\\limits_'));
   return s;

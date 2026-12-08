@@ -739,7 +739,7 @@ function wrapBareLatex(text) {
   // 4) 其余裸命令整体加 $...$；用 [a-zA-Z]+ 一次吃完整命令名，避免 \left 被 \le 截成 $\le$ft
   s = s.replace(/\\[a-zA-Z]+(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*/g, m => hold(`$${m}$`));
   // 还原保护段
-  s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => holds[Number(n)]);
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => String(holds[Number(n)]).replace(/</g, '&lt;').replace(/>/g, '&gt;'));
   // 极限下标强制显示在 lim 正下方：\lim_{...} → \lim\limits_{...}（已带 limits 的跳过）
   s = s.replace(/\\lim(?!\\limits)\s*_/g, m => m.replace(/_/, '\\limits_'));
   return s;
@@ -1175,8 +1175,9 @@ async function assembleDraft(pageResults, meta, file, pages) {
       _pageDataUrl: pageDataUrl,
       knowledgePointName: normalizeKpTitle(q.knowledgePoint),
       number: q.number,
-      type: q.type,
-      nceeType: q.nceeType || (q.type === 'mc' ? 'single' : 'solution'),
+      type: (q.type === 'single' || q.type === 'multiple' || q.type === 'mc') ? 'mc' : 'frq',
+      nceeType: q.nceeType || (['single', 'multiple', 'blank', 'solution'].includes(q.type)
+        ? q.type : (q.type === 'mc' ? 'single' : 'solution')),
       calculator: 'unknown',
       examPart,
       chapterId: meta.chapterId,
@@ -1242,6 +1243,12 @@ function classViewHtml(d, m) {
     `</div>`;
 }
 
+// 选择题判定：以高考题型码为准，兼容历史 type='frq' 但 examPart='single' 的旧数据
+function isNceeMc(d) {
+  return !!(d && (d.examPart === 'single' || d.examPart === 'multiple' ||
+    d.nceeType === 'single' || d.nceeType === 'multiple' || isNceeMc(d)));
+}
+
 function cardHtml(m, i) {
   const d = STORE[m][i];
   const id = `${m}-${i}`;
@@ -1261,7 +1268,7 @@ function cardHtml(m, i) {
       <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'answer')" title="编辑答案源码">编辑代码</button>
     </span>`;
 
-  const choicesHtml = d.type === 'mc'
+  const choicesHtml = isNceeMc(d)
     ? `<div class="choice-area mc-options">${d.choices.map(c => `
         <label class="choice">
           <input type="radio" name="ans-${id}" ${!selfCheck && d.answer_mc === c.label ? 'checked' : ''}
@@ -1358,13 +1365,13 @@ let codeCtx = null;
 // 弹窗一次显示题干源码 + 所有选项源码（选择题）或答案源码（自由题）
 function openCodeModal(m, i, kind) {
   const d = STORE[m][i];
-  codeCtx = { m, i, kind, mc: d.type === 'mc' };
-  $('#codeModalTitle').textContent = d.type === 'mc' ? '编辑题目与选项源码' : '编辑题目与答案源码';
+  codeCtx = { m, i, kind, mc: isNceeMc(d) };
+  $('#codeModalTitle').textContent = isNceeMc(d) ? '编辑题目与选项源码' : '编辑题目与答案源码';
   $('#codeModalHint').textContent = '支持 $LaTeX$ / $$…$$；修改后点「保存」，题库中的改动会直接写回数据库。';
   const fields = [`<label for="codeStem">题干源码</label><textarea id="codeStem" class="code-field" data-role="stem" spellcheck="false">${esc(d.stem || '')}</textarea>`];
   // 题干图片紧跟题干；选择题再列选项，自由题再列答案与解答图片
   fields.push(imageBlockHtml('codeImageRows', '题目图片 URL（一图一框；留空即删除该图片）'));
-  if (d.type === 'mc') {
+  if (isNceeMc(d)) {
     (d.choices || []).forEach((c, j) => {
       const label = c.label || String.fromCharCode(65 + j);
       fields.push(`<label for="codeChoice${j}">${esc(label)} 选项源码</label>` +
@@ -1452,7 +1459,7 @@ async function saveCodeModal() {
   d.stem = renumberFigures(d.stem, qImg.map);
 
   const patch = { stem: d.stem, figures: d.figures };
-  if (d.type === 'mc') {
+  if (isNceeMc(d)) {
     fields.filter(f => f.dataset.role === 'choice').forEach(f => {
       const j = Number(f.dataset.index);
       if (d.choices && d.choices[j]) d.choices[j].text = f.value;
