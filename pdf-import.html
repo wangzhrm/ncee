@@ -1257,16 +1257,16 @@ function cardHtml(m, i) {
 
     <div class="row gray-bar"><b>题干</b>${stemBtns}</div>
     <div class="rendered">${stemHtml}</div>
-    <div class="row gray-bar fig-tools"><b>题目图片</b>
+    ${m === 'draft' ? `<div class="row gray-bar fig-tools"><b>题目图片</b>
       ${(d.figures || []).map((f, j) => `<button class="ghost small" onclick="openFigureEditor('${m}', ${i}, ${j}, 'figures')">调整图 ${j + 1}</button>`).join('')}
       <button class="ghost small" onclick="openFigureEditor('${m}', ${i}, -1, 'figures')">+ 添加 / 替换图片</button>
-    </div>
+    </div>` : ''}
 
     ${choicesHtml}
-    ${d.type === 'mc' ? '' : `<div class="row gray-bar fig-tools"><b>解答图片</b>
+    ${(m === 'draft' && d.type !== 'mc') ? `<div class="row gray-bar fig-tools"><b>解答图片</b>
       ${(d.answerFigures || []).map((f, j) => `<button class="ghost small" onclick="openFigureEditor('${m}', ${i}, ${j}, 'answerFigures')">调整解答图 ${j + 1}</button>`).join('')}
       <button class="ghost small" onclick="openFigureEditor('${m}', ${i}, -1, 'answerFigures')">+ 添加 / 替换解答图</button>
-    </div>`}
+    </div>` : ''}
   </div>`;
 }
 
