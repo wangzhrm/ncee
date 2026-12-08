@@ -150,6 +150,7 @@
     <a href="exam-manage.html">学生与组卷</a>
     <a href="exam-review.html">阅卷与分析</a>
     <a href="javascript:void(0)" onclick="openKpTree()">知识点</a>
+    <a href="javascript:void(0)" onclick="showTab('outline')">章节管理</a>
     <a href="javascript:void(0)" onclick="adminGate.logout()">退出登录</a>
   </nav>
   <span id="status"></span>
@@ -221,6 +222,28 @@
       </div>
     </div>
     <div id="libList"></div>
+  </section>
+
+  <!-- 章节管理页 -->
+  <section id="outlineMgr" class="hidden">
+    <div class="panel">
+      <div class="row">
+        <b>章节管理</b>
+        <span class="muted small">新增 / 改名 / 调整顺序 / 删除章和节；保存后立即同步导入、题库与分析页。</span>
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <input type="number" id="omChapterNo" min="1" step="1" placeholder="章序号，如 10" style="width:140px">
+        <input type="text" id="omChapterZh" placeholder="章中文名称，如 导数应用" style="flex:1">
+        <input type="text" id="omChapterEn" placeholder="章英文名称（选填）" style="flex:1">
+        <button class="primary" onclick="omAddChapter()">新增章</button>
+      </div>
+      <div id="omMsg" style="font-size:13px;color:#c53030;min-height:18px"></div>
+      <div id="outlineMgrList"></div>
+      <p class="muted small" style="margin-top:10px">
+        删除章 / 节前，必须先把其下题目移到其它章 / 节或直接删除；该章 / 节下的知识点会一并删除。
+        把节移到别的章时，节内题目会自动跟随。
+      </p>
+    </div>
   </section>
 </main>
 
@@ -872,6 +895,7 @@ async function ensureLogin() {
 async function init() {
   const qs = new URLSearchParams(location.search);
   if (qs.get('tab') === 'lib') showTab('lib');
+  if (qs.get('tab') === 'outline') showTab('outline');
   setStatus('登录中…');
   await loadData(true);
   if (qs.get('openKp') === '1') openKpTree();
@@ -1007,10 +1031,13 @@ $('#chapterSel').addEventListener('change', e => fillSectionSelect($('#sectionSe
 function showTab(t) {
   $('#import').classList.toggle('hidden', t !== 'import');
   $('#lib').classList.toggle('hidden', t !== 'lib');
+  const om = $('#outlineMgr');
+  if (om) om.classList.toggle('hidden', t !== 'outline');
   const ti = $('#tabImport'), tl = $('#tabLib');
   if (ti) ti.classList.toggle('on', t === 'import');
   if (tl) tl.classList.toggle('on', t === 'lib');
   $('#answerToggle').classList.toggle('hidden', t !== 'lib');
+  if (t === 'outline' && typeof omRender === 'function') omRender();
 }
 function toggleAnswers() {
   const hidden = document.body.classList.toggle('hide-answers');
@@ -2207,6 +2234,160 @@ async function saveRow(i) {
   } catch (e) {
     alert('保存失败：' + e.message);
   }
+}
+
+
+// ===== 章节管理（管理员）：章 / 节 增删改与顺序调整 =====
+function omToken() { return localStorage.getItem('ncee_admin_token_v1') || ''; }
+function omMsg(text, ok) {
+  const el = $('#omMsg');
+  if (!el) return;
+  el.textContent = text || '';
+  el.style.color = ok ? '#15803d' : '#c53030';
+}
+async function omCall(op, payload) {
+  // call() 会把 data.action 覆盖为云函数名，子操作必须用 op 传递
+  return call('outlineManage', Object.assign({}, payload || {}, {
+    op, adminToken: omToken(),
+  }));
+}
+async function omRefresh() {
+  await loadData(false);
+  omRender();
+}
+function omInput(attr, key, id) {
+  return document.querySelector('[' + attr + '="' + key + '"][data-om-id="' + CSS.escape(id) + '"]');
+}
+function omChapterOptions(selected) {
+  return outline.map(c => '<option value="' + esc(c.id) + '"' +
+    (String(c.id) === String(selected) ? ' selected' : '') + '>第' + esc(c.no) + '章 ' + esc(c.title_zh) + '</option>').join('');
+}
+function omRender() {
+  const box = $('#outlineMgrList');
+  if (!box) return;
+  if (!outline.length) { box.innerHTML = '<p class="muted">暂无章，请在上方新增。</p>'; return; }
+  box.innerHTML = outline.map((c, ci) => {
+    const secs = (c.sections || []).slice().sort((a, b) => (Number(a.ord) || 0) - (Number(b.ord) || 0));
+    const secHtml = secs.map((sec, si) => `
+      <div class="row" style="border-top:1px dashed var(--line);padding:6px 0;flex-wrap:wrap">
+        <input type="text" value="${esc(sec.no)}" data-om-sec="no" data-om-id="${esc(sec.id)}" title="节号" style="width:80px">
+        <input type="text" value="${esc(sec.title_zh)}" data-om-sec="titleZh" data-om-id="${esc(sec.id)}" title="节中文名" style="flex:1;min-width:150px">
+        <input type="text" value="${esc(sec.title_en || '')}" data-om-sec="titleEn" data-om-id="${esc(sec.id)}" title="节英文名" style="flex:1;min-width:120px">
+        <select data-om-sec="chapterId" data-om-id="${esc(sec.id)}" title="所属章" style="width:160px">${omChapterOptions(sec.chapter_id || c.id)}</select>
+        <button class="small" onclick="omSaveSection('${esc(sec.id)}')">保存</button>
+        <button class="small" ${si === 0 ? 'disabled' : ''} onclick="omMoveSection('${esc(sec.id)}',-1)" title="上移">↑</button>
+        <button class="small" ${si === secs.length - 1 ? 'disabled' : ''} onclick="omMoveSection('${esc(sec.id)}',1)" title="下移">↓</button>
+        <button class="small" style="color:var(--red)" onclick="omDeleteSection('${esc(sec.id)}','${esc(sec.title_zh)}')">删除</button>
+      </div>`).join('');
+    return `
+      <details class="kp-ch" ${ci === 0 ? 'open' : ''} style="border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:8px 0;background:#fff">
+        <summary style="cursor:pointer;font-weight:600">第${esc(c.no)}章 ${esc(c.title_zh)} <span class="cnt">${secs.length} 节</span></summary>
+        <div class="row" style="padding:8px 0;flex-wrap:wrap">
+          <input type="number" min="1" step="1" value="${esc(c.no)}" data-om-ch="no" data-om-id="${esc(c.id)}" title="章序号" style="width:90px">
+          <input type="text" value="${esc(c.title_zh)}" data-om-ch="titleZh" data-om-id="${esc(c.id)}" title="章中文名" style="flex:1;min-width:160px">
+          <input type="text" value="${esc(c.title_en || '')}" data-om-ch="titleEn" data-om-id="${esc(c.id)}" title="章英文名" style="flex:1;min-width:120px">
+          <button class="small" onclick="omSaveChapter('${esc(c.id)}')">保存</button>
+          <button class="small" ${ci === 0 ? 'disabled' : ''} onclick="omMoveChapter('${esc(c.id)}',-1)" title="上移">↑</button>
+          <button class="small" ${ci === outline.length - 1 ? 'disabled' : ''} onclick="omMoveChapter('${esc(c.id)}',1)" title="下移">↓</button>
+          <button class="small" style="color:var(--red)" onclick="omDeleteChapter('${esc(c.id)}','${esc(c.title_zh)}')">删除章</button>
+        </div>
+        ${secHtml}
+        <div class="row" style="border-top:1px solid var(--line);padding-top:8px;flex-wrap:wrap">
+          <input type="text" id="omSecNo-${esc(c.id)}" placeholder="节号，如 ${esc(c.no)}.1" style="width:140px">
+          <input type="text" id="omSecZh-${esc(c.id)}" placeholder="节中文名称" style="flex:1;min-width:150px">
+          <input type="text" id="omSecEn-${esc(c.id)}" placeholder="节英文名称（选填）" style="flex:1;min-width:120px">
+          <button class="small" onclick="omAddSection('${esc(c.id)}')">新增节</button>
+        </div>
+      </details>`;
+  }).join('');
+}
+
+async function omAddChapter() {
+  omMsg('');
+  try {
+    await omCall('chapterAdd', {
+      no: $('#omChapterNo').value.trim(),
+      titleZh: $('#omChapterZh').value.trim(),
+      titleEn: $('#omChapterEn').value.trim(),
+    });
+    $('#omChapterNo').value = ''; $('#omChapterZh').value = ''; $('#omChapterEn').value = '';
+    omMsg('已新增章', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+async function omSaveChapter(id) {
+  omMsg('');
+  try {
+    await omCall('chapterUpdate', {
+      id,
+      no: omInput('data-om-ch', 'no', id).value.trim(),
+      titleZh: omInput('data-om-ch', 'titleZh', id).value.trim(),
+      titleEn: omInput('data-om-ch', 'titleEn', id).value.trim(),
+    });
+    omMsg('章信息已保存', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+async function omMoveChapter(id, dir) {
+  omMsg('');
+  try {
+    await omCall('chapterMove', { id, dir });
+    omMsg('顺序已调整', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+async function omDeleteChapter(id, name) {
+  if (!confirm('确定删除第 ' + name + ' 章吗？\n该章下的节和知识点会一并删除；章下若还有题目则会拒绝删除。')) return;
+  omMsg('');
+  try {
+    await omCall('chapterDelete', { id });
+    omMsg('章已删除', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+async function omAddSection(chapterId) {
+  omMsg('');
+  try {
+    await omCall('sectionAdd', {
+      chapterId,
+      no: $('#omSecNo-' + chapterId).value.trim(),
+      titleZh: $('#omSecZh-' + chapterId).value.trim(),
+      titleEn: $('#omSecEn-' + chapterId).value.trim(),
+    });
+    omMsg('已新增节', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+async function omSaveSection(id) {
+  omMsg('');
+  try {
+    await omCall('sectionUpdate', {
+      sectionId: id,
+      no: omInput('data-om-sec', 'no', id).value.trim(),
+      titleZh: omInput('data-om-sec', 'titleZh', id).value.trim(),
+      titleEn: omInput('data-om-sec', 'titleEn', id).value.trim(),
+      chapterId: omInput('data-om-sec', 'chapterId', id).value,
+    });
+    omMsg('节信息已保存', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+async function omMoveSection(id, dir) {
+  omMsg('');
+  try {
+    await omCall('sectionMove', { sectionId: id, dir });
+    omMsg('顺序已调整', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+async function omDeleteSection(id, name) {
+  if (!confirm('确定删除「' + name + '」节吗？\n该节的知识点会一并删除；节下若还有题目则会拒绝删除。')) return;
+  omMsg('');
+  try {
+    await omCall('sectionDelete', { sectionId: id });
+    omMsg('节已删除', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
 }
 
 adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
