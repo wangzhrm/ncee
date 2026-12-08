@@ -1246,7 +1246,7 @@ function classViewHtml(d, m) {
 // 选择题判定：以高考题型码为准，兼容历史 type='frq' 但 examPart='single' 的旧数据
 function isNceeMc(d) {
   return !!(d && (d.examPart === 'single' || d.examPart === 'multiple' ||
-    d.nceeType === 'single' || d.nceeType === 'multiple' || isNceeMc(d)));
+    d.nceeType === 'single' || d.nceeType === 'multiple' || d.type === 'mc'));
 }
 
 function cardHtml(m, i) {
