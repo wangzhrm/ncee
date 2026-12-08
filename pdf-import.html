@@ -210,6 +210,8 @@
           <option value="unassigned">未分类</option>
         </select>
         <button class="primary" onclick="loadLibrary()">查询</button>
+        <button class="small" id="libSelectAllBtn" onclick="toggleLibSelectAll()">全选本页</button>
+        <button class="small" style="color:var(--red)" onclick="deleteSelected()" title="删除勾选的题目">删除所选</button>
         <button class="small" style="color:var(--red)" onclick="deleteFiltered()" title="删除符合当前所有筛选条件的题目">删除筛选结果</button>
       </div>
     </div>
@@ -1234,7 +1236,7 @@ function cardHtml(m, i) {
   return `
   <div class="card">
     <div class="meta gray-bar" title="${d.page ? `PDF 第 ${d.page} 页 · ` : ''}${d.number ? `原题号 ${esc(d.number)}` : ''}">
-      ${ordinal ? `第 ${ordinal} 题` : (d.number ? `题号 ${esc(d.number)}` : '未编号')} · ${NCEE_PART_LABEL[d.examPart] || NCEE_TYPE_LABEL[d.nceeType || d.type] || '未分类'}${d.sourceName ? ` · 来源：${esc(d.sourceName)}` : ''}
+      ${m === 'lib' ? `<input type="checkbox" class="lib-sel" value="${esc(d.id)}" onchange="onLibSelChange()" style="margin:0 8px 0 0;vertical-align:middle;cursor:pointer" title="勾选以删除">` : ''}${ordinal ? `第 ${ordinal} 题` : (d.number ? `题号 ${esc(d.number)}` : '未编号')} · ${NCEE_PART_LABEL[d.examPart] || NCEE_TYPE_LABEL[d.nceeType || d.type] || '未分类'}${d.sourceName ? ` · 来源：${esc(d.sourceName)}` : ''}
     </div>
 
     ${EDIT_CLASSIFY ? `
@@ -1721,6 +1723,7 @@ async function loadLibrary() {
     if (sourceFiles) fillPdfFileSelect(sourceFiles);
     await loadKnowledgePoints();
     renderList('lib');
+    if (typeof onLibSelChange === 'function') onLibSelChange();
   } catch (e) {
     alert('查询失败：' + e.message);
   }
@@ -1753,6 +1756,34 @@ async function onLibFilterChange() {
   if (prev && sel && !Array.from(sel.options).some(o => o.value === prev)) {
     sel.value = '';
     await loadLibrary();
+  }
+}
+
+// 题库勾选删除：全选 / 取消本页
+function toggleLibSelectAll() {
+  const boxes = Array.from(document.querySelectorAll('#libList .lib-sel'));
+  const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
+  boxes.forEach(b => { b.checked = !allChecked; });
+  onLibSelChange();
+}
+function onLibSelChange() {
+  const boxes = Array.from(document.querySelectorAll('#libList .lib-sel'));
+  const checked = boxes.filter(b => b.checked).length;
+  const btn = $('#libSelectAllBtn');
+  if (btn) btn.textContent = (boxes.length && checked === boxes.length) ? '取消全选' : '全选本页';
+}
+// 删除勾选的题目（按题目 id 精确删除，不受筛选条件影响）
+async function deleteSelected() {
+  const ids = Array.from(document.querySelectorAll('#libList .lib-sel:checked')).map(b => b.value).filter(Boolean);
+  if (!ids.length) { alert('请先勾选要删除的题目'); return; }
+  if (!confirm(`将删除勾选的 ${ids.length} 道题目。\n此操作不可恢复，确定继续吗？`)) return;
+  try {
+    const token = localStorage.getItem('ncee_admin_token_v1') || '';
+    const { deleted } = await call('listQuestions', { op: 'delete', ids, adminToken: token });
+    alert(`已删除 ${deleted} 道题目`);
+    await loadLibrary();
+  } catch (e) {
+    alert('删除失败：' + e.message);
   }
 }
 
