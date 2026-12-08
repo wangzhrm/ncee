@@ -788,6 +788,7 @@ function setEdgeDrawerVisible(visible) {
         <select id="chapterSel" disabled onchange="onChapterChange()"></select>
         <select id="sectionSel" disabled></select>
         <select id="sourceSel"><option value="">全部来源</option></select>
+        <select id="difficultySel"><option value="">难度不限</option><option value="1">★ 1 星</option><option value="2">★★ 2 星</option><option value="3">★★★ 3 星</option><option value="4">★★★★ 4 星</option><option value="5">★★★★★ 5 星</option></select>
       </div>
       <div class="row">
         <span class="small muted">高考分区：</span>
@@ -934,6 +935,8 @@ function currentScope() {
   if (s === 'section') { out.chapterIds = [$('#chapterSel').value]; out.sectionIds = [$('#sectionSel').value]; }
   const src = $('#sourceSel').value;
   if (src) out.sourceIds = [src];
+  const diff = $('#difficultySel').value;
+  if (diff) out.difficulties = [Number(diff)];
   return out;
 }
 async function loadPool() {
@@ -966,6 +969,7 @@ function renderPool() {
         <span class="num">#${esc(q.number)}</span>
         <span class="badge ${q.type === 'mc' ? 'mc' : 'frq'}">${q.type === 'mc' ? '选择题' : '解答题'}</span>
         <span class="badge">${({single:"单项选择题",multiple:"多项选择题",blank:"填空题",solution:"解答题"})[q.examPart] || q.examPart || "未分类"}</span>
+        ${q.difficulty ? `<span class="badge" style="color:#b45309;background:#fef3c7" title="难度 ${q.difficulty} 星">${'★'.repeat(q.difficulty)}</span>` : ''}
         ${q.sourceName ? `<span class="badge">来源：${esc(q.sourceName)}</span>` : ''}
         <span class="stats">${st}</span>
       </div>
@@ -1049,6 +1053,7 @@ async function applyCopiedPaper() {
   if (chapId) { $('#chapterSel').value = chapId; onChapterChange(); }
   if (secs.length) $('#sectionSel').value = secs[0];
   if (sc.sourceIds && sc.sourceIds.length) $('#sourceSel').value = sc.sourceIds[0];
+  if (sc.difficulties && sc.difficulties.length) $('#difficultySel').value = String(sc.difficulties[0]);
   const parts = Array.isArray(sc.examParts) ? sc.examParts : [];
   $$('.part').forEach(c => { c.checked = parts.length ? parts.includes(c.value) : true; });
   if (sc.type) $('#typeSel').value = sc.type;

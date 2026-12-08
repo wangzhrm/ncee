@@ -31,6 +31,11 @@
   button.ghost { background: #f1f5f9; border: 1px solid #e2e7ef; padding: 4px 9px; border-radius: 5px; cursor: pointer; }
   .card { background: #fff; border: 1px solid #e2e7ef; border-radius: 7px; padding: 9px 11px; margin-bottom: 8px; }
   .meta { font-size: 11px; color: #667085; margin-bottom: 6px; }
+  .diff-stars { display: inline-flex; align-items: center; gap: 1px; margin-left: 8px; }
+  .diff-stars .star { cursor: pointer; font-size: 15px; line-height: 1; color: #cbd5e1; padding: 0 1px; user-select: none; }
+  .diff-stars .star.on { color: #eab308; }
+  .diff-stars .star:hover { color: #f59e0b; }
+  .diff-stars .clear { font-size: 10px; color: #889; cursor: pointer; margin-left: 3px; }
   .preview { background: #fafbff; border: 1px dashed #ccd; border-radius: 5px; padding: 6px 8px; min-height: 22px; margin: 5px 0 7px; }
   .choice { display: block; margin: 3px 0; }
   .figs { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 6px; }
@@ -1243,6 +1248,29 @@ function classViewHtml(d, m) {
     `</div>`;
 }
 
+// 难度星级：1-5 星，0 表示未标记
+function starHtml(i, val, editable) {
+  const v = Number(val) || 0;
+  const stars = [1, 2, 3, 4, 5].map(n =>
+    `<span class="star ${n <= v ? 'on' : ''}" ${editable ? `onclick="setDifficulty(${i}, ${n})" title="标记为 ${n} 星"` : ''}>★</span>`).join('');
+  return `<span class="diff-stars" title="难度 ${v || '未标记'}">${stars}` +
+    (editable && v ? `<span class="clear" onclick="setDifficulty(${i}, 0)" title="取消标记">清除</span>` : '') + `</span>`;
+}
+async function setDifficulty(i, val) {
+  const d = STORE.lib[i];
+  if (!d || !d.id) return;
+  const old = Number(d.difficulty) || 0;
+  d.difficulty = val;
+  try {
+    await call('updateQuestion', { id: d.id, patch: { difficulty: val } });
+    setStatus('难度已保存 · ' + (val ? val + ' 星' : '未标记') + ' · ' + new Date().toLocaleTimeString('zh-CN'));
+    renderList('lib');
+  } catch (e) {
+    d.difficulty = old;
+    alert('保存难度失败：' + e.message);
+  }
+}
+
 // 选择题判定：以高考题型码为准，兼容历史 type='frq' 但 examPart='single' 的旧数据
 function isNceeMc(d) {
   return !!(d && (d.examPart === 'single' || d.examPart === 'multiple' ||
@@ -1310,7 +1338,7 @@ function cardHtml(m, i) {
     </div>` : classViewHtml(d, m)}
     ${!EDIT_CLASSIFY && m === 'draft' ? actionBtn : ''}
 
-    <div class="row gray-bar"><b>题干</b>${stemBtns}</div>
+    <div class="row gray-bar"><b>题干</b>${stemBtns}${m === 'lib' ? starHtml(i, d.difficulty, true) : ''}</div>
     <div class="rendered">${stemHtml}</div>
     ${m === 'draft' ? `<div class="row gray-bar fig-tools"><b>题目图片</b>
       ${(d.figures || []).map((f, j) => `<button class="ghost small" onclick="openFigureEditor('${m}', ${i}, ${j}, 'figures')">调整图 ${j + 1}</button>`).join('')}
