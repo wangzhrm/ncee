@@ -1061,6 +1061,7 @@ async function runImport() {
   $('#runBtn').disabled = true;
   log(`开始处理：${file.name}${isWord ? '（Word，将先转换为图片）' : ''}`);
   try {
+    const pageResults = {};
     const pageUrls = isWord ? await wordToPageDataUrls(file) : null;
     const pdf = isWord ? null : await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
     const pages = isWord
@@ -1086,47 +1087,8 @@ async function runImport() {
 
         const { questions } = await call('parsePage', { imageBase64, page: p, fileName: file.name });
         const { results } = await call('enrichQuestions', { questions });
-
-        for (const [i, q] of questions.entries()) {
-          const e = results[i] || {};
-          const figures = [];
-          for (const f of (q.figures || [])) {
-            const out = Object.assign({}, f);
-            const src = f.dataUrl || pageDataUrl;
-            if (src && f.bbox) {
-              const cropped = await cropFigureFromBase64(src, f.bbox);
-              out.cropDataUrl = cropped;
-              out.url = cropped;
-            }
-            delete out.dataUrl;
-            figures.push(out);
-          }
-          const examPart = normalizeNceePart(q.nceeType || q.type || e.examPart || q.part);
-          STORE.draft.push({
-            page: p,
-            fileName: file.name,
-            _pageDataUrl: pageDataUrl,
-            knowledgePointName: normalizeKpTitle(q.knowledgePoint),
-            number: q.number,
-            type: q.type,
-            nceeType: q.nceeType || (q.type === 'mc' ? 'single' : 'solution'),
-            calculator: 'unknown',
-            examPart,
-            chapterId: meta.chapterId,
-            sectionId: meta.sectionId,
-            sourceId: meta.sourceId || null,
-            sourceName: meta.sourceId ? (SOURCES.find(s => s.id === meta.sourceId)?.name || '') : '',
-            stem: q.stem,
-            choices: q.choices || [],
-            figures,
-            answer_mc: e.answer_mc ?? null,
-            answer_text: e.answer_text ?? '',
-            answerFigures: [],
-            answer_source: e.answer_source || 'none',
-            status: 'draft',
-          });
-        }
-        log(`第 ${p} 页：识别 ${questions.length} 题`);
+        pageResults[p] = { questions: questions || [], results: results || [], pageDataUrl };
+        log(`第 ${p} 页：识别 ${(questions || []).length} 题`);
       } catch (e) {
         if (isAuthError(e)) {
           log('登录已失效，正在自动重新登录…');
@@ -1141,11 +1103,95 @@ async function runImport() {
         log(`第 ${p} 页失败：${e.message}`);
       }
     });
+    await assembleDraft(pageResults, meta, file, pages);
   } catch (e) {
     log('出错：' + e.message);
   } finally {
     $('#runBtn').disabled = false;
     renderList('draft');
+  }
+}
+
+// 跨页题目合并 + 组装草稿：把被页面边缘截断的题与下一页续题拼成完整题目
+async function assembleDraft(pageResults, meta, file, pages) {
+  const merged = [];
+  for (const p of pages) {
+    const pr = pageResults[p];
+    if (!pr) continue;
+    const qs = pr.questions.slice();
+    const rs = pr.results;
+    for (let i = 0; i < qs.length; i++) {
+      const q = Object.assign({}, qs[i]);
+      let e = rs[i] || {};
+      // 页尾被截断的题：尝试与下一页第一题合并
+      if (q.truncated && i === qs.length - 1) {
+        const npr = pageResults[p + 1];
+        if (npr && npr.questions.length) {
+          const nq = npr.questions[0];
+          const nstem = String(nq.stem || '').trim();
+          const isOptionEcho = /^[A-DＡ-Ｄ][\.．、:：]/.test(nstem) || nstem.length < 4;
+          if (nstem && !isOptionEcho) {
+            q.stem = String(q.stem || '').trim() + '\n' + nstem;
+          }
+          // 选项取更完整的那份（选择题选项常在下一页）
+          const a = q.choices || [], b = nq.choices || [];
+          if (b.length > a.length) q.choices = b;
+          // 图形合并：每个 figure 自带 dataUrl 指向各自页，裁剪时各用各的
+          q.figures = (q.figures || []).concat(nq.figures || []);
+          q.truncated = !!nq.truncated;
+          // 用合并后的完整题干重新识别答案
+          try {
+            const re = await call('enrichQuestions', { questions: [Object.assign({}, q, { figures: [] })] });
+            const got = re && re.results && re.results[0];
+            if (got) e = got;
+          } catch (_) {}
+          log(`第 ${p} 页末题与第 ${p + 1} 页续题已合并`);
+          npr.questions.shift();
+          npr.results.shift();
+        }
+      }
+      delete q.truncated;
+      merged.push({ q, e, pageDataUrl: pr.pageDataUrl, page: p });
+    }
+  }
+  for (const item of merged) {
+    const { q, e, pageDataUrl, page } = item;
+    const figures = [];
+    for (const f of (q.figures || [])) {
+      const out = Object.assign({}, f);
+      const src = f.dataUrl || pageDataUrl;
+      if (src && f.bbox) {
+        const cropped = await cropFigureFromBase64(src, f.bbox);
+        out.cropDataUrl = cropped;
+        out.url = cropped;
+      }
+      delete out.dataUrl;
+      figures.push(out);
+    }
+    const examPart = normalizeNceePart(q.nceeType || q.type || e.examPart || q.part);
+    STORE.draft.push({
+      page,
+      fileName: file.name,
+      _pageDataUrl: pageDataUrl,
+      knowledgePointName: normalizeKpTitle(q.knowledgePoint),
+      number: q.number,
+      type: q.type,
+      nceeType: q.nceeType || (q.type === 'mc' ? 'single' : 'solution'),
+      calculator: 'unknown',
+      examPart,
+      chapterId: meta.chapterId,
+      sectionId: meta.sectionId,
+      sourceId: meta.sourceId || null,
+      sourceName: meta.sourceId ? (SOURCES.find(s => s.id === meta.sourceId)?.name || '') : '',
+      stem: q.stem,
+      choices: q.choices || [],
+      figures,
+      answer_mc: e.answer_mc ?? null,
+      answer_text: e.answer_text ?? '',
+      answerFigures: [],
+      answer_source: e.answer_source || 'none',
+      status: 'draft',
+    });
   }
 }
 
