@@ -167,6 +167,15 @@ tr:hover td { background: #fafcff; }
 .modal { position: fixed; inset: 0; background: #0008; display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
 .modal.hidden { display: none; }
 .modal .box { background: #fff; border-radius: 8px; padding: 14px 16px; max-width: 560px; width: 100%; max-height: 85vh; overflow: auto; }
+#previewModal .box { max-width: 820px; }
+.pv-group { margin: 10px 0 14px; }
+.pv-ghead { display: flex; align-items: center; gap: 8px; padding: 5px 8px; background: #e8f7ef; border-radius: 5px; margin-bottom: 5px; }
+.pv-ghead .badge { margin-left: auto; }
+.pv-item { display: flex; align-items: flex-start; gap: 7px; padding: 5px 8px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 12px; }
+.pv-item .num { color: var(--blue); font-weight: 600; white-space: nowrap; }
+.pv-item .rendered { flex: 1; max-height: 3.2em; overflow: hidden; }
+.pv-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.pv-summary .badge { font-size: 12px; }
 .loginbox { max-width: 420px; margin: 40px auto; }
 .toast { position: fixed; right: 16px; bottom: 16px; background: #1b2432; color: #fff; border-radius: 5px; padding: 7px 12px; z-index: 80; font-size: 12px; }
 
@@ -752,7 +761,8 @@ function setEdgeDrawerVisible(visible) {
         <div class="muted">按高考数学标准生成 12 道选择题 + 10 道填空题/解答题；题库不足时会用同题型题目补齐并提示。</div>
       </div>
       <div class="row" style="margin-top:8px">
-        <b>已选题目</b><span id="selectedSummary" class="badge">选择题 0 · 解答题 0 · 共 0 题</span>
+        <b>已选题目</b><span id="selectedSummary" class="badge">共 0 题</span>
+        <button class="small primary" onclick="openPreview()">预览 / 移除</button>
       </div>
       <div class="row">
         <b>考试时长</b><span id="timingHint" class="small muted"></span>
@@ -807,14 +817,35 @@ function setEdgeDrawerVisible(visible) {
         <b>② 题库</b><span class="muted small" id="poolCount"></span>
         <button class="small" onclick="selectAll(true)">全选</button>
         <button class="small" onclick="selectAll(false)">清空</button>
+        <button class="small primary" onclick="openPreview()">预览已选题</button>
       </div>
       <div id="poolBox"><div class="muted">先点「查询题目」</div></div>
     </div>
   </section>
 </main>
+<!-- 选题篮预览 -->
+<div id="previewModal" class="modal hidden">
+  <div class="box">
+    <div class="row">
+      <b>已选题目预览</b>
+      <span class="muted small">按高考题型顺序展示；勾选后可移除</span>
+      <button class="small" style="margin-left:auto" onclick="closePreview()">关闭 ✕</button>
+    </div>
+    <div id="pvSummary" class="pv-summary"></div>
+    <div id="pvList"></div>
+    <div class="row" style="margin-top:10px;justify-content:flex-end">
+      <button class="small" onclick="document.querySelectorAll('#pvList .pv-remove').forEach(c=>c.checked=true)">全选</button>
+      <button class="small" onclick="document.querySelectorAll('#pvList .pv-remove').forEach(c=>c.checked=false)">取消全选</button>
+      <button class="small" style="color:var(--red)" onclick="removePreviewSelected()">移除所选</button>
+      <button class="primary" onclick="closePreview()">完成</button>
+    </div>
+  </div>
+</div>
 <div id="toast" class="toast hidden"></div>
 <script>
 let outline = [], students = [], pool = [], stats = {}, editingId = null, selected = new Set();
+// 已选题目完整信息缓存：换筛选条件后仍可预览/移除
+let selectedQuestions = new Map();
 const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 
@@ -850,34 +881,88 @@ function onModeChange() {
   $('#fullBox').classList.toggle('hidden', m !== 'full');
   refreshTiming();
 }
+// 题型归一与建议时长（单选3 / 多选4 / 填空3 / 解答15 分钟）
+const PV_PARTS = [
+  ['single', '一、单项选择题', 3],
+  ['multiple', '二、多项选择题', 4],
+  ['blank', '三、填空题', 3],
+  ['solution', '四、解答题', 15],
+];
+function partKey(q) {
+  const v = String((q && (q.examPart || q.nceeType)) || '').toLowerCase();
+  return ['single', 'multiple', 'blank', 'solution'].includes(v) ? v : '';
+}
+function partMinutes(k) { const hit = PV_PARTS.find(p => p[0] === k); return hit ? hit[2] : 3; }
+function partLabel(k) { const hit = PV_PARTS.find(p => p[0] === k); return hit ? hit[1] : '未分类'; }
+function selQuestion(id) { return selectedQuestions.get(id) || pool.find(q => q.id === id) || null; }
+function syncSelectedCache() {
+  for (const q of pool) if (selected.has(q.id) && !selectedQuestions.has(q.id)) selectedQuestions.set(q.id, q);
+}
 function selectedBreakdown() {
-  let mc = 0, frq = 0;
-  const byId = new Map(pool.map(q => [q.id, q]));
+  const b = { single: 0, multiple: 0, blank: 0, solution: 0, other: 0, mc: 0, frq: 0, total: 0, minutes: 0 };
   selected.forEach(id => {
-    const q = byId.get(id);
+    const q = selQuestion(id);
     if (!q) return;
-    if (q.type === 'frq') frq++; else mc++;
+    const k = partKey(q) || 'other';
+    b[k]++;
+    b.minutes += partMinutes(partKey(q));
   });
-  return { mc, frq, total: mc + frq };
+  b.mc = b.single + b.multiple;
+  b.frq = b.blank + b.solution;
+  b.total = b.mc + b.frq + b.other;
+  return b;
 }
 function suggestedMinutes() {
   const mode = document.querySelector('input[name=gmode]:checked').value;
   if (mode === 'full') return 150;
   if (mode === 'random') {
     const n = Math.max(1, Number($('#randCount').value) || 10);
-    const t = $('#typeSel').value;
-    return Math.max(20, n * (t === 'frq' ? 12 : 5));
+    return Math.max(20, Math.round(n * 6));
   }
-  const b = selectedBreakdown();
-  return Math.max(20, b.mc * 5 + b.frq * 12);
+  return Math.max(20, selectedBreakdown().minutes);
 }
 function refreshTiming() {
   const b = selectedBreakdown();
-  $('#selectedSummary').textContent = `选择题 ${b.mc} · 解答题 ${b.frq} · 共 ${b.total} 题`;
-  $('#timingHint').textContent = `建议 ${suggestedMinutes()} 分钟（选择题每题 5 分 · 非选择题每题 10 分 · 最少 20 分钟）`;
+  $('#selectedSummary').textContent = `单选 ${b.single} · 多选 ${b.multiple} · 填空 ${b.blank} · 解答 ${b.solution} · 共 ${b.total} 题`;
+  $('#timingHint').textContent = `建议 ${suggestedMinutes()} 分钟（单选3 / 多选4 / 填空3 / 解答15 分钟每题，至少 20 分钟）`;
   const t = document.querySelector('input[name=timing]:checked').value;
   $('#customMinutes').disabled = t !== 'custom';
   if (t === 'suggest') $('#customMinutes').value = suggestedMinutes();
+}
+
+// ---------- 选题篮预览 ----------
+function openPreview() {
+  $('#previewModal').classList.remove('hidden');
+  renderPreview();
+}
+function closePreview() { $('#previewModal').classList.add('hidden'); }
+function renderPreview() {
+  const b = selectedBreakdown();
+  $('#pvSummary').innerHTML = PV_PARTS.map(p =>
+    `<span class="badge">${esc(p[1])}：${b[p[0]]} 道 · 约 ${b[p[0]] * p[2]} 分钟</span>`).join('') +
+    (b.other ? `<span class="badge">未分类：${b.other} 道</span>` : '') +
+    `<span class="badge ok">共 ${b.total} 道 · 建议 ${Math.max(20, b.minutes)} 分钟</span>`;
+  const groups = PV_PARTS.map(p => p[0]).concat(['']);
+  const html = groups.map(k => {
+    const items = Array.from(selected).map(id => selQuestion(id)).filter(q => q && partKey(q) === k);
+    if (!items.length) return '';
+    const mins = items.length * partMinutes(k);
+    return `<div class="pv-group"><div class="pv-ghead"><b>${esc(partLabel(k))}</b>` +
+      `<span class="badge">${items.length} 道</span><span class="muted small">约 ${mins} 分钟</span></div>` +
+      items.map(q => `<label class="pv-item"><input type="checkbox" class="pv-remove" value="${esc(q.id)}">` +
+        `<span class="num">#${esc(q.number)}</span><span class="rendered">${displayText(q.stem)}</span></label>`).join('') +
+      '</div>';
+  }).join('');
+  $('#pvList').innerHTML = html || '<div class="muted">还没有选题。请先在题库里勾选题目。</div>';
+  $$('#pvList .rendered').forEach(el => { if (window.renderMath) renderMath(el); });
+}
+function removePreviewSelected() {
+  const ids = $$('#pvList .pv-remove:checked').map(c => c.value);
+  if (!ids.length) { toast('请先勾选要移除的题目'); return; }
+  if (!confirm('确定从试卷中移除选中的 ' + ids.length + ' 道题？')) return;
+  ids.forEach(id => { selected.delete(id); selectedQuestions.delete(id); });
+  renderPool(); refreshTiming(); renderPreview();
+  toast('已移除 ' + ids.length + ' 道题');
 }
 function onTimingChange() { refreshTiming(); }
 function renderStudents() {
@@ -948,12 +1033,13 @@ async function loadPool() {
       studentIds: selectedStudents(),
     });
     pool = r.questions; stats = r.stats || {};
+    syncSelectedCache();
     renderPool();
   } catch (e) { $('#poolBox').innerHTML = '<div style="color:var(--red)">' + esc(e.message) + '</div>'; }
 }
 function renderPool() {
   const bd = selectedBreakdown();
-  $('#poolCount').textContent = `共 ${pool.length} 题，已选 ${bd.total} 题（选择题 ${bd.mc} · 解答题 ${bd.frq}）`;
+  $('#poolCount').textContent = `共 ${pool.length} 题，已选 ${bd.total} 题（单选 ${bd.single} · 多选 ${bd.multiple} · 填空 ${bd.blank} · 解答 ${bd.solution}）`;
   refreshTiming();
   $('#poolBox').innerHTML = pool.map(q => {
     const st = selectedStudents().map(sid => {
@@ -981,14 +1067,15 @@ function renderPool() {
   $$('#poolBox .rendered, #poolBox .choice').forEach(el => { if (window.renderMath) renderMath(el); });
 }
 function toggleSelect(id, v) {
-  if (v) selected.add(id); else selected.delete(id);
+  if (v) { selected.add(id); const q = pool.find(x => x.id === id); if (q) selectedQuestions.set(id, q); }
+  else { selected.delete(id); selectedQuestions.delete(id); }
   const card = document.querySelector(`.qcard[data-id="${id}"]`);
   if (card) card.classList.toggle('sel', v);
   const bd = selectedBreakdown();
-  $('#poolCount').textContent = `共 ${pool.length} 题，已选 ${bd.total} 题（选择题 ${bd.mc} · 解答题 ${bd.frq}）`;
+  $('#poolCount').textContent = `共 ${pool.length} 题，已选 ${bd.total} 题（单选 ${bd.single} · 多选 ${bd.multiple} · 填空 ${bd.blank} · 解答 ${bd.solution}）`;
   refreshTiming();
 }
-function selectAll(v) { pool.forEach(q => v ? selected.add(q.id) : selected.delete(q.id)); renderPool(); }
+function selectAll(v) { pool.forEach(q => { if (v) { selected.add(q.id); selectedQuestions.set(q.id, q); } else { selected.delete(q.id); selectedQuestions.delete(q.id); } }); renderPool(); }
 async function generate() {
   const students = selectedStudents();
   if (!students.length) { toast('请至少选择一名学生'); return; }
@@ -1082,6 +1169,7 @@ async function applyCopiedPaper() {
   const valid = new Set(pool.map(q => q.id));
   const before = selected.size;
   selected = new Set(Array.from(selected).filter(id => valid.has(id)));
+  syncSelectedCache();
   if (selected.size !== before) {
     renderPool();
     toast(`已跳过 ${before - selected.size} 道已不在题库中的题目`);
