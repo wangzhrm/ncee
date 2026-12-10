@@ -1184,16 +1184,38 @@ function parseContinuationOptions(text) {
   return { stemTail, choices };
 }
 
+// 判断一题是否明显是一道「新题」而非上一题的续文。
+// 新题标记：例N/变式N/巩固N/练习N/跟踪训练N 标签，或来源年份（2024·xx卷），或明确数字题号。
+// 双栏 PDF 里左栏末题截断时，右栏开头的新题绝不能被当作续文粘上去。
+function looksLikeFreshQuestion(q, titleNumber) {
+  const num = String(q && q.number || '').trim();
+  const stem = String(q && q.stem || '').trim();
+  const tn = String(titleNumber || '').trim();
+  // 同题号的续文：模型常给续文也标同一个题号，此时不能因题号标签误判为新题
+  const sameNum = tn && num && num === tn;
+  // 题号字段带 例N / 变式N / 巩固N / 练习N / 跟踪训练N → 新题（同题号豁免）
+  if (!sameNum && /^(例|变式|巩固|练习|跟踪训练|巩固训练)\s*[0-9０-９一二三四五六七八九十]+/.test(num)) return true;
+  // 题干开头带 例N / 变式N 等标签，或来源年份（2024· / （2025·） → 新题
+  if (/^(例|变式|巩固|练习|跟踪训练)\s*[0-9０-９一二三四五六七八九十]+[\.、．:：\s]/.test(stem)) return true;
+  if (/^[（(]?20[0-9]{2}\s*[·．.]\s*[^\n]{0,20}[卷校中模拟检测]/.test(stem)) return true;
+  return false;
+}
+
 // 判断 next 是否更像 title 那道题的续题（返回分数，越高越像）
 function continuationScore(title, next) {
   let score = 0;
   const tn = String(title.number || '').trim();
+  // 明确的新题标签（例N/变式N/来源年份）直接否决，禁止合并（同题号豁免）
+  if (looksLikeFreshQuestion(next, tn)) return -100;
   const nn = String(next.number || '').trim();
   const ns = String(next.stem || '').trim();
-  if (nn && tn && nn === tn) score += 5;          // 题号相同：强信号
-  if (!nn) score += 2;                              // 无题号的续题常见
-  if (/^[A-DＡ-Ｄ][\.．、:：\)）]/.test(ns)) score += 4; // 续题以选项开头
-  if (ns.length < 30) score += 1;                   // 续文通常较短
+  // 续题以 A-D 选项开头：最强的续文信号（题干续文常直接接选项）
+  if (/^[A-DＡ-Ｄ][\.．、:：\)）]/.test(ns)) score += 4;
+  // 题号相同：强信号；但题号不同且两者都有题号 → 基本不是续文
+  if (nn && tn && nn === tn) score += 5;
+  else if (nn && tn && nn !== tn) score -= 4;
+  // 续题题干里再次出现「（多选）」等来源标记，说明是新题
+  if (/^[（(]?(多选|单项选择题|填空题|解答题)[）)]/.test(ns)) score -= 3;
   if (!ns) score -= 3;
   return score;
 }
@@ -1216,12 +1238,13 @@ async function assembleDraft(pageResults, meta, file, pages) {
         const np = pageList[pi + 1];
         const npr = pageResults[np];
         if (npr && npr.questions.length) {
-          let bestIdx = -1, bestScore = 0;
+          let bestIdx = -1, bestScore = -999;
           npr.questions.forEach((cand, ci) => {
             const sc = continuationScore(q, cand);
             if (sc > bestScore) { bestScore = sc; bestIdx = ci; }
           });
-          if (bestIdx >= 0) {
+          // 门槛提高：须有明确续文信号（>=3），且候选不是新题（同题号豁免）
+          if (bestIdx >= 0 && bestScore >= 3 && !looksLikeFreshQuestion(npr.questions[bestIdx], q.number)) {
             const nq = npr.questions[bestIdx];
             const parsed = parseContinuationOptions(nq.stem);
             const nstemTail = parsed.stemTail;
