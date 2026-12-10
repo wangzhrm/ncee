@@ -2042,17 +2042,48 @@ function renameDraftKp() {
 // ---------- 保存 ----------
 async function saveAll() {
   $('#saveBtn').disabled = true;
+  const log = $('#log');
+  const say = m => { if (log) log.textContent = m; };
   try {
+    // NCEE v21 保存优化：整页原图 base64 很大，绝不能每题都塞进 payload（会超 6MB）。
+    // 先把所有题的整页图按内容去重，逐张单独上传拿 cloud:// 引用，题目里只带短引用。
+    const pageRefs = new Map();   // dataUrl -> cloud:// 引用
+    const uniquePages = [];
+    for (const d of STORE.draft) {
+      const p = d._pageDataUrl;
+      if (p && /^data:image\//.test(p) && !pageRefs.has(p) && !uniquePages.includes(p)) uniquePages.push(p);
+    }
+    if (uniquePages.length) say('正在上传整页原图 1/' + uniquePages.length + ' ...');
+    for (let i = 0; i < uniquePages.length; i++) {
+      const p = uniquePages[i];
+      try {
+        say('正在上传整页原图 ' + (i + 1) + '/' + uniquePages.length + ' ...');
+        const r = await call('uploadPageImage', { dataUrl: p });
+        if (r && r.ok && r.pageUrl) pageRefs.set(p, r.pageUrl);
+      } catch (_) { /* 单张失败则降级：该题不带整页图，不影响题目本身保存 */ }
+    }
+
     const cleanFig = f => { const o = {}; for (const k of Object.keys(f || {})) if (!k.startsWith('_')) o[k] = f[k]; return o; };
     const payload = STORE.draft.map(d => {
       const q = {};
       for (const k of Object.keys(d)) if (!k.startsWith('_')) q[k] = d[k];
-      // v20：整页图随题目入库，云函数会转成 figure.pageUrl 供以后重新框选
-      if (d._pageDataUrl) q._pageDataUrl = d._pageDataUrl;
-      q.figures = (d.figures || []).map(cleanFig);
-      q.answerFigures = (d.answerFigures || []).map(cleanFig);
+      // v21：整页图只带云端短引用，不再带 base64
+      const pageUrl = d._pageDataUrl ? pageRefs.get(d._pageDataUrl) : null;
+      if (pageUrl) q.pageUrl = pageUrl;
+      q.figures = (d.figures || []).map(f => {
+        const o = cleanFig(f);
+        if (pageUrl && !o.pageUrl) o.pageUrl = pageUrl;
+        return o;
+      });
+      q.answerFigures = (d.answerFigures || []).map(f => {
+        const o = cleanFig(f);
+        if (pageUrl && !o.pageUrl) o.pageUrl = pageUrl;
+        return o;
+      });
       return q;
     });
+
+    say('正在保存 ' + payload.length + ' 道题到题库 ...');
     const { saved, knowledgePoints } = await call('saveQuestions', { questions: payload });
     alert(`已保存 ${saved} 题，自动建立 ${knowledgePoints || 0} 个知识点`);
     STORE.draft = [];
