@@ -1478,9 +1478,43 @@ function addImageUrlRow(containerId, url = '', keepNoUrl = false) {
   if (!box) return;
   const row = document.createElement('div');
   row.className = 'img-url-row';
+  const kind = containerId === 'codeAnsImageRows' ? 'answerFigures' : 'figures';
   row.innerHTML = `<input class="image-url" type="text" placeholder="https://…" value="${esc(url)}" data-original="${esc(url)}" data-keep="${keepNoUrl ? '1' : '0'}">` +
+    `<button class="ghost small" type="button" title="拖动框选图片显示范围" onclick="openCropFromCode('${containerId}', '${kind}', this)">框选调整</button>` +
     `<button class="ghost small" type="button" onclick="this.parentElement.remove()">删除</button>`;
   box.appendChild(row);
+}
+// 从「编辑代码」弹窗的图片行打开框选编辑器；确认后回填 dataURL 到该输入框
+function openCropFromCode(containerId, kind, btn) {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+  const row = btn.closest('.img-url-row');
+  const rows = Array.from(box.querySelectorAll('.img-url-row'));
+  const idx = rows.indexOf(row);
+  const input = row ? row.querySelector('input.image-url') : null;
+  const url = input ? input.value.trim() : '';
+  if (!url) { alert('请先在该行填入图片 URL，或上传后再框选'); return; }
+  if (!codeCtx) { alert('编辑窗口已关闭'); return; }
+  // 用现有 FIG_EDITOR，指定回调模式：裁剪后回填输入框，不直接写库
+  FIG_EDITOR.m = codeCtx.m; FIG_EDITOR.i = codeCtx.i;
+  FIG_EDITOR.j = idx; FIG_EDITOR.kind = kind || 'figures';
+  FIG_EDITOR.mode = 'code';
+  FIG_EDITOR.callback = (dataUrl, bbox) => {
+    if (input) { input.value = dataUrl; input.dataset.original = ''; input.dataset.bbox = JSON.stringify(bbox); }
+  };
+  const f = (kind === 'answerFigures'
+    ? (STORE[codeCtx.m][codeCtx.i].answerFigures || [])
+    : (STORE[codeCtx.m][codeCtx.i].figures || []))[idx] || {};
+  FIG_EDITOR.bbox = Array.isArray(f.bbox) ? f.bbox.slice() : [100, 100, 900, 900];
+  $('#figEditorTitle').textContent = '框选调整图片 ' + (idx + 1) + '（调整后回填到编辑代码窗口，再点保存）';
+  const img = $('#figEditorImg');
+  img.crossOrigin = 'anonymous';
+  img.onload = () => drawFigBox();
+  img.src = url;
+  $('#figEditorUrl').value = /^https?:/.test(url) ? url : '';
+  $('#figEditorMsg').textContent = '';
+  $('#figEditorModal').classList.remove('hidden');
+  drawFigBox(); bindFigDrag();
 }
 function fillImageRows(containerId, figures) {
   const box = document.getElementById(containerId);
@@ -1507,7 +1541,9 @@ function collectImages(containerId, oldFigures) {
     map[j] = list.length;
     const base = oldFigures[j] || {};
     const unchanged = inp.dataset.original && url === inp.dataset.original;
-    list.push({ ...base, url, fileID: unchanged ? (base.fileID || '') : '' });
+    const out = { ...base, url, fileID: unchanged ? (base.fileID || '') : '' };
+    if (inp.dataset.bbox) { try { out.bbox = JSON.parse(inp.dataset.bbox); } catch (_) {} }
+    list.push(out);
   });
   return { figures: list, map };
 }
@@ -1668,7 +1704,7 @@ function normalizeKpTitle(raw) {
 }
 
 // ===== NCEE v3：图片手动框选 / 知识点整理 =====
-const FIG_EDITOR = { m:null, i:null, j:null, kind:'figures', bbox:[100,100,900,900] };
+const FIG_EDITOR = { m:null, i:null, j:null, kind:'figures', bbox:[100,100,900,900], mode:'store', callback:null };
 
 function figList(d, kind) {
   if (kind === 'answerFigures') return d.answerFigures || (d.answerFigures = []);
@@ -1678,6 +1714,7 @@ function openFigureEditor(m, i, j, kind) {
   const d = STORE[m][i];
   const list = figList(d, kind);
   FIG_EDITOR.m = m; FIG_EDITOR.i = i; FIG_EDITOR.j = j; FIG_EDITOR.kind = kind || 'figures';
+  FIG_EDITOR.mode = 'store'; FIG_EDITOR.callback = null;
   const f = j >= 0 ? (list[j] || {}) : {};
   FIG_EDITOR.bbox = Array.isArray(f.bbox) ? f.bbox.slice() : [100,100,900,900];
   $('#figEditorTitle').textContent = (j >= 0 ? '调整图片 ' + (j + 1) : '添加图片') + (m === 'lib' ? '（题库）' : '（待审阅）');
@@ -1690,7 +1727,7 @@ function openFigureEditor(m, i, j, kind) {
   $('#figEditorModal').classList.remove('hidden');
   drawFigBox(); bindFigDrag();
 }
-function closeFigureEditor() { $('#figEditorModal').classList.add('hidden'); }
+function closeFigureEditor() { $('#figEditorModal').classList.add('hidden'); FIG_EDITOR.callback = null; FIG_EDITOR.mode = 'store'; }
 function drawFigBox() {
   const img = $('#figEditorImg'), box = $('#figEditorBox');
   if (!img || !img.naturalWidth) return;
@@ -1759,11 +1796,18 @@ async function saveFigureList() {
   closeFigureEditor(); renderList(m);
 }
 async function applyFigureCrop() {
-  const { m, i, j, kind } = FIG_EDITOR;
-  const d = STORE[m][i], list = figList(d, kind);
+  const { m, i, j, kind, mode, callback } = FIG_EDITOR;
   const src = $('#figEditorImg').src;
   try {
     const cropped = await cropFigureFromBase64(src, FIG_EDITOR.bbox);
+    if (mode === 'code' && typeof callback === 'function') {
+      // 回填到「编辑代码」弹窗的输入框；不写库，等用户点该弹窗的「保存」
+      callback(cropped, FIG_EDITOR.bbox.slice());
+      closeFigureEditor();
+      setStatus('✓ 框选结果已回填，请在编辑代码窗口点「保存」');
+      return;
+    }
+    const d = STORE[m][i], list = figList(d, kind);
     const f = j >= 0 ? (list[j] || {}) : {};
     f.bbox = FIG_EDITOR.bbox.slice();
     f.cropDataUrl = cropped; f.url = cropped;
@@ -2450,10 +2494,10 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
 </script>
 <button id="answerToggle" class="hidden" type="button" data-tip="显示答案" title="显示 / 隐藏答案；隐藏时可点选项自测" onclick="toggleAnswers()"></button>
 
-<div id="figEditorModal" class="modal hidden" onclick="if(event.target===this) closeFigureEditor()">
+<div id="figEditorModal" class="modal hidden" style="z-index:70" onclick="if(event.target===this) closeFigureEditor()">
   <div class="panel" style="max-width:940px;width:94vw">
     <div class="row"><b id="figEditorTitle">调整图片</b><button class="ghost" style="margin-left:auto" onclick="closeFigureEditor()">关闭</button></div>
-    <div class="muted" style="font-size:12px;margin:6px 0">在图上拖动矩形框选要保留的区域，四角可缩放；也可直接粘贴图片 URL 替换。保存入题库时会自动上传到云存储。</div>
+    <div class="muted" style="font-size:12px;margin:6px 0">在图上拖动矩形框选要保留的区域，四角可缩放；确认后会回填到「编辑代码」窗口（若从题库编辑代码进入），再点保存即可写库；图片会自动上传到云存储。</div>
     <div id="figEditorStage"><img id="figEditorImg" style="display:block;max-width:100%">
       <div id="figEditorBox" style="position:absolute;border:2px solid #16a34a;background:rgba(22,163,74,.12);cursor:move">
         <i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i>
