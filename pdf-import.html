@@ -127,6 +127,9 @@
 /* NCEE v3: 图片框选编辑器 */
 #figEditorModal,#kpOrgModal{z-index:120}
 #figEditorStage{position:relative;display:inline-block;max-width:100%;overflow:auto;background:#f1f5f9}
+#figEditorModal>.panel{max-height:92vh;overflow:auto}
+#figEditorImg{max-height:52vh;width:auto;height:auto}
+#figEditorStage{max-height:56vh}
 #figEditorBox .fh{position:absolute;width:12px;height:12px;background:#fff;border:2px solid #16a34a;border-radius:2px}
 #figEditorBox .fh[data-h=nw]{left:-7px;top:-7px;cursor:nwse-resize}
 #figEditorBox .fh[data-h=ne]{right:-7px;top:-7px;cursor:nesw-resize}
@@ -1830,16 +1833,46 @@ function openFigureEditor(m, i, j, kind) {
   FIG_EDITOR.m = m; FIG_EDITOR.i = i; FIG_EDITOR.j = j; FIG_EDITOR.kind = kind || 'figures';
   FIG_EDITOR.mode = 'store'; FIG_EDITOR.callback = null;
   const f = j >= 0 ? (list[j] || {}) : {};
-  FIG_EDITOR.bbox = Array.isArray(f.bbox) ? f.bbox.slice() : [100,100,900,900];
-  $('#figEditorTitle').textContent = (j >= 0 ? '调整图片 ' + (j + 1) : '添加图片') + (m === 'lib' ? '（题库）' : '（待审阅）');
+  // v20：底图优先「整页图」。有整页图时 bbox 是相对整页的归一化坐标，直接沿用；
+  // 旧题没有整页图、只能用已裁剪小图当底图时，把框重置为全图，避免坐标错位。
+  const pageSrc = (m === 'draft' ? d._pageDataUrl : null) || f._pageDataUrl || f.pageUrl || '';
+  FIG_EDITOR.usingPage = !!pageSrc;
+  FIG_EDITOR.pageDataUrl = (/^data:/.test(String(pageSrc)) ? pageSrc : '');
+  const src = pageSrc || f.cropDataUrl || f.dataUrl || f.url || '';
+  FIG_EDITOR.bbox = FIG_EDITOR.usingPage
+    ? (Array.isArray(f.bbox) ? f.bbox.slice() : [100,100,900,900])
+    : [0,0,1000,1000];
+  $('#figEditorTitle').textContent = (j >= 0 ? '调整图片 ' + (j + 1) : '添加图片') +
+    (m === 'lib' ? '（题库）' : '（待审阅）') + (FIG_EDITOR.usingPage ? ' · 底图=原始整页' : ' · 底图=已存图');
   const img = $('#figEditorImg');
-  const src = (m === 'draft' ? d._pageDataUrl : null) || f._pageDataUrl || f.cropDataUrl || f.dataUrl || f.url || '';
   img.onload = () => drawFigBox();
   img.src = src || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   $('#figEditorUrl').value = f.url && !/^data:/.test(f.url) ? f.url : '';
-  $('#figEditorMsg').textContent = '';
+  $('#figEditorMsg').style.color = '#c53030';
+  $('#figEditorMsg').textContent = FIG_EDITOR.usingPage ? '' : '该题未存整页原图；可点「上传整页图」载入原页后重新框选并保存。';
   $('#figEditorModal').classList.remove('hidden');
   drawFigBox(); bindFigDrag();
+}
+// v20：本地上传一张整页图当底图（用于已入库、没有整页原图的老题）
+function loadPageImageFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = String(reader.result || '');
+    FIG_EDITOR.usingPage = true;
+    FIG_EDITOR.pageDataUrl = dataUrl;
+    FIG_EDITOR.bbox = [0,0,1000,1000];
+    const img = $('#figEditorImg');
+    img.onload = () => drawFigBox();
+    img.src = dataUrl;
+    $('#figEditorTitle').textContent += ' · 已载入整页图';
+    $('#figEditorMsg').style.color = '#15803d';
+    $('#figEditorMsg').textContent = '整页图已载入，请拖动绿色框选要保留的区域，再点「确认框选并保存」。';
+    drawFigBox();
+  };
+  reader.readAsDataURL(file);
+  input.value = '';
 }
 function closeFigureEditor() { $('#figEditorModal').classList.add('hidden'); FIG_EDITOR.callback = null; FIG_EDITOR.mode = 'store'; }
 function drawFigBox() {
@@ -1925,6 +1958,10 @@ async function applyFigureCrop() {
     const f = j >= 0 ? (list[j] || {}) : {};
     f.bbox = FIG_EDITOR.bbox.slice();
     f.cropDataUrl = cropped; f.url = cropped;
+    // v20：把整页图 dataURL 挂上，云函数 persistImage 会上传并记为 pageUrl，
+    // 这样下次「调整图片」还能看到整页重新框选。
+    if (FIG_EDITOR.pageDataUrl) f.pageDataUrl = FIG_EDITOR.pageDataUrl;
+    else if (f.pageUrl) f.pageDataUrl = f.pageUrl;   // 已是云端引用，persistImage 原样保留
     if (m === 'draft' && d._pageDataUrl) f._pageDataUrl = d._pageDataUrl;
     if (j >= 0) list[j] = f; else list.push(f);
     await saveFigureList();
@@ -1944,9 +1981,10 @@ async function applyFigureUrl() {
   log('图片已替换为指定 URL');
 }
 function resetFigureBbox() {
+  if (!FIG_EDITOR.usingPage) { FIG_EDITOR.bbox = [0,0,1000,1000]; drawFigBox(); return; }
   const d = STORE[FIG_EDITOR.m][FIG_EDITOR.i], list = figList(d, FIG_EDITOR.kind);
   const f = FIG_EDITOR.j >= 0 ? (list[FIG_EDITOR.j] || {}) : {};
-  FIG_EDITOR.bbox = Array.isArray(f.bbox) ? f.bbox.slice() : [100,100,900,900];
+  FIG_EDITOR.bbox = Array.isArray(f.bbox) ? f.bbox.slice() : [0,0,1000,1000];
   drawFigBox();
 }
 function useWholePage() { FIG_EDITOR.bbox = [0,0,1000,1000]; drawFigBox(); applyFigureCrop(); }
@@ -2009,6 +2047,8 @@ async function saveAll() {
     const payload = STORE.draft.map(d => {
       const q = {};
       for (const k of Object.keys(d)) if (!k.startsWith('_')) q[k] = d[k];
+      // v20：整页图随题目入库，云函数会转成 figure.pageUrl 供以后重新框选
+      if (d._pageDataUrl) q._pageDataUrl = d._pageDataUrl;
       q.figures = (d.figures || []).map(cleanFig);
       q.answerFigures = (d.answerFigures || []).map(cleanFig);
       return q;
@@ -2698,7 +2738,7 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
 <div id="figEditorModal" class="modal hidden" style="z-index:70" onclick="if(event.target===this) closeFigureEditor()">
   <div class="panel" style="max-width:940px;width:94vw">
     <div class="row"><b id="figEditorTitle">调整图片</b><button class="ghost" style="margin-left:auto" onclick="closeFigureEditor()">关闭</button></div>
-    <div class="muted" style="font-size:12px;margin:6px 0">在图上拖动矩形框选要保留的区域，四角可缩放；确认后会回填到「编辑代码」窗口（若从题库编辑代码进入），再点保存即可写库；图片会自动上传到云存储。</div>
+    <div class="muted" style="font-size:12px;margin:6px 0">底图是原始整页时，可看清整页并拖动绿色框选要保留的区域，四角可缩放；点「确认框选并保存」即写库（老题若没有整页图，可先「上传整页图」再框选）。滚动下方按钮若看不见，请在弹窗内滚动。</div>
     <div id="figEditorStage"><img id="figEditorImg" style="display:block;max-width:100%">
       <div id="figEditorBox" style="position:absolute;border:2px solid #16a34a;background:rgba(22,163,74,.12);cursor:move">
         <i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i>
@@ -2714,6 +2754,8 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
     <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
       <button class="primary" onclick="applyFigureCrop()">✓ 确认框选并保存</button>
       <button class="ghost" onclick="useWholePage()">使用整页</button>
+      <button class="ghost" onclick="document.getElementById('figEditorPageFile').click()">上传整页图</button>
+      <input type="file" id="figEditorPageFile" accept="image/*" style="display:none" onchange="loadPageImageFile(this)">
       <button class="ghost" onclick="resetFigureBbox()">恢复原框</button>
       <button class="ghost" onclick="removeFigure()">删除此图</button>
       <span id="figEditorMsg" style="color:#c53030;font-size:12px"></span>
