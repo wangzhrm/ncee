@@ -1184,6 +1184,18 @@ function parseContinuationOptions(text) {
   return { stemTail, choices };
 }
 
+// 判断续题题干是否以「小问编号」开头——跨页解答题续文的典型形态。
+// 支持 (2) （3） 1. ①②③ 等；要求编号后还有实质文字，避免把纯编号误判。
+function isSubQuestionContinuation(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  // (1) / （2） 后跟至少一个非空白字符（中文/字母/公式/标点）
+  if (/^[（(]\s*[0-9０-９一二三四五六七八九十]+\s*[）)]\s*[^\s）)]/.test(s)) return true;
+  // ①②③ 后跟内容
+  if (/^[①②③④⑤⑥⑦⑧⑨⑩]\s*\S/.test(s)) return true;
+  return false;
+}
+
 // 判断一题是否明显是一道「新题」而非上一题的续文。
 // 新题标记：例N/变式N/巩固N/练习N/跟踪训练N 标签，或来源年份（2024·xx卷），或明确数字题号。
 // 双栏 PDF 里左栏末题截断时，右栏开头的新题绝不能被当作续文粘上去。
@@ -1209,6 +1221,13 @@ function continuationScore(title, next) {
   if (looksLikeFreshQuestion(next, tn)) return -100;
   const nn = String(next.number || '').trim();
   const ns = String(next.stem || '').trim();
+  // 续题以「小问编号」开头（(2)/(3)/（4）/①②③）：跨页解答题续文的最强信号
+  if (isSubQuestionContinuation(ns)) {
+    score += 5;
+    // 续题无题号或同题号 → 更加确认是续文；题号不同则是独立题的小问，需谨慎
+    if (!nn || (tn && nn === tn)) score += 2;
+    else if (tn && nn !== tn) score -= 4;
+  }
   // 续题以 A-D 选项开头：最强的续文信号（题干续文常直接接选项）
   if (/^[A-DＡ-Ｄ][\.．、:：\)）]/.test(ns)) score += 4;
   // 题号相同：强信号；但题号不同且两者都有题号 → 基本不是续文
