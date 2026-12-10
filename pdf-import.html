@@ -236,6 +236,7 @@
         <input type="text" id="omChapterZh" placeholder="章中文名称，如 导数应用" style="flex:1">
         <input type="text" id="omChapterEn" placeholder="章英文名称（选填）" style="flex:1">
         <button class="primary" onclick="omAddChapter()">新增章</button>
+        <button class="primary" onclick="omSaveAll()" title="一次性提交本页所有已修改的章/节，无需逐行保存">保存全部修改</button>
       </div>
       <div id="omMsg" style="font-size:13px;color:#c53030;min-height:18px"></div>
       <div id="outlineMgrList"></div>
@@ -2451,6 +2452,47 @@ async function saveRow(i) {
 
 
 // ===== 章节管理（管理员）：章 / 节 增删改与顺序调整 =====
+// ===== NCEE v19：章节管理草稿与展开状态保持 =====
+const OM_OPEN_KEY = 'ncee_om_open_v1';
+function omLoadOpen() {
+  try {
+    const raw = localStorage.getItem(OM_OPEN_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch (_) { return new Set(); }
+}
+let OM_OPEN = omLoadOpen();   // 展开的章 id 集合（跨页面刷新保留）
+let OM_DRAFT = {};            // 未保存的输入草稿：'data-om-ch|no|<id>' -> value
+let OM_RENDERED = false;      // 是否已渲染过（未渲染时默认展开第一项）
+function omSaveOpen() {
+  try { localStorage.setItem(OM_OPEN_KEY, JSON.stringify(Array.from(OM_OPEN))); } catch (_) {}
+}
+function omToggleOpen(id, open) {
+  id = String(id);
+  if (open) OM_OPEN.add(id); else OM_OPEN.delete(id);
+  omSaveOpen();
+}
+// 重建列表前快照：保留展开状态 + 用户尚未保存的输入值。
+function omSnapshot(box) {
+  if (!box) return;
+  box.querySelectorAll('details.kp-ch[data-om-ch-id]').forEach(function (d) {
+    const id = String(d.getAttribute('data-om-ch-id') || '');
+    if (!id) return;
+    if (d.open) OM_OPEN.add(id); else OM_OPEN.delete(id);
+  });
+  omSaveOpen();
+  box.querySelectorAll('[data-om-ch][data-om-id], [data-om-sec][data-om-id]').forEach(function (inp) {
+    const isCh = inp.hasAttribute('data-om-ch');
+    const attr = isCh ? 'data-om-ch' : 'data-om-sec';
+    const key = inp.getAttribute(attr);
+    const id = String(inp.getAttribute('data-om-id') || '');
+    if (key && id) OM_DRAFT[attr + '|' + key + '|' + id] = inp.value;
+  });
+}
+function omDraftVal(attr, key, id, cloudVal) {
+  const k = attr + '|' + key + '|' + String(id);
+  return Object.prototype.hasOwnProperty.call(OM_DRAFT, k) ? OM_DRAFT[k] : cloudVal;
+}
 function omToken() { return localStorage.getItem('ncee_admin_token_v1') || ''; }
 function omMsg(text, ok) {
   const el = $('#omMsg');
@@ -2478,43 +2520,57 @@ function omChapterOptions(selected) {
 function omRender() {
   const box = $('#outlineMgrList');
   if (!box) return;
-  if (!outline.length) { box.innerHTML = '<p class="muted">暂无章，请在上方新增。</p>'; return; }
+  // 重建前先快照：未保存的修改与展开状态都要保留
+  omSnapshot(box);
+  if (!outline.length) { box.innerHTML = '<p class="muted">暂无章，请在上方新增。</p>'; OM_RENDERED = true; return; }
   box.innerHTML = outline.map((c, ci) => {
+    const cid = String(c.id);
+    const openNow = OM_RENDERED ? OM_OPEN.has(cid) : (ci === 0 || OM_OPEN.has(cid));
+    const cNo = omDraftVal('data-om-ch', 'no', cid, c.no);
+    const cZh = omDraftVal('data-om-ch', 'titleZh', cid, c.title_zh);
+    const cEn = omDraftVal('data-om-ch', 'titleEn', cid, c.title_en || '');
     const secs = (c.sections || []).slice().sort((a, b) => (Number(a.ord) || 0) - (Number(b.ord) || 0));
-    const secHtml = secs.map((sec, si) => `
+    const secHtml = secs.map((sec, si) => {
+      const sid = String(sec.id);
+      const sNo = omDraftVal('data-om-sec', 'no', sid, sec.no);
+      const sZh = omDraftVal('data-om-sec', 'titleZh', sid, sec.title_zh);
+      const sEn = omDraftVal('data-om-sec', 'titleEn', sid, sec.title_en || '');
+      const sCh = omDraftVal('data-om-sec', 'chapterId', sid, sec.chapter_id || c.id);
+      return `
       <div class="row" style="border-top:1px dashed var(--line);padding:6px 0;flex-wrap:wrap">
-        <input type="text" value="${esc(sec.no)}" data-om-sec="no" data-om-id="${esc(sec.id)}" title="节号" style="width:80px">
-        <input type="text" value="${esc(sec.title_zh)}" data-om-sec="titleZh" data-om-id="${esc(sec.id)}" title="节中文名" style="flex:1;min-width:150px">
-        <input type="text" value="${esc(sec.title_en || '')}" data-om-sec="titleEn" data-om-id="${esc(sec.id)}" title="节英文名" style="flex:1;min-width:120px">
-        <select data-om-sec="chapterId" data-om-id="${esc(sec.id)}" title="所属章" style="width:160px">${omChapterOptions(sec.chapter_id || c.id)}</select>
-        <button class="small" onclick="omSaveSection('${esc(sec.id)}')">保存</button>
-        <button class="small" ${si === 0 ? 'disabled' : ''} onclick="omMoveSection('${esc(sec.id)}',-1)" title="上移">↑</button>
-        <button class="small" ${si === secs.length - 1 ? 'disabled' : ''} onclick="omMoveSection('${esc(sec.id)}',1)" title="下移">↓</button>
-        <button class="small" style="color:var(--red)" onclick="omDeleteSection('${esc(sec.id)}','${esc(sec.title_zh)}')">删除</button>
-      </div>`).join('');
+        <input type="text" value="${esc(sNo)}" data-om-sec="no" data-om-id="${esc(sid)}" title="节号" style="width:80px">
+        <input type="text" value="${esc(sZh)}" data-om-sec="titleZh" data-om-id="${esc(sid)}" title="节中文名" style="flex:1;min-width:150px">
+        <input type="text" value="${esc(sEn)}" data-om-sec="titleEn" data-om-id="${esc(sid)}" title="节英文名" style="flex:1;min-width:120px">
+        <select data-om-sec="chapterId" data-om-id="${esc(sid)}" title="所属章" style="width:160px">${omChapterOptions(sCh)}</select>
+        <button class="small" onclick="omSaveSection('${esc(sid)}')">保存</button>
+        <button class="small" ${si === 0 ? 'disabled' : ''} onclick="omMoveSection('${esc(sid)}',-1)" title="上移">↑</button>
+        <button class="small" ${si === secs.length - 1 ? 'disabled' : ''} onclick="omMoveSection('${esc(sid)}',1)" title="下移">↓</button>
+        <button class="small" style="color:var(--red)" onclick="omDeleteSection('${esc(sid)}','${esc(sec.title_zh)}')">删除</button>
+      </div>`;
+    }).join('');
     return `
-      <details class="kp-ch" ${ci === 0 ? 'open' : ''} style="border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:8px 0;background:#fff">
-        <summary style="cursor:pointer;font-weight:600">第${esc(c.no)}章 ${esc(c.title_zh)} <span class="cnt">${secs.length} 节</span></summary>
+      <details class="kp-ch" data-om-ch-id="${esc(cid)}" ${openNow ? 'open' : ''} ontoggle="omToggleOpen('${esc(cid)}', this.open)" style="border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:8px 0;background:#fff">
+        <summary style="cursor:pointer;font-weight:600">第${esc(cNo)}章 ${esc(cZh)} <span class="cnt">${secs.length} 节</span></summary>
         <div class="row" style="padding:8px 0;flex-wrap:wrap">
-          <input type="number" min="1" step="1" value="${esc(c.no)}" data-om-ch="no" data-om-id="${esc(c.id)}" title="章序号" style="width:90px">
-          <input type="text" value="${esc(c.title_zh)}" data-om-ch="titleZh" data-om-id="${esc(c.id)}" title="章中文名" style="flex:1;min-width:160px">
-          <input type="text" value="${esc(c.title_en || '')}" data-om-ch="titleEn" data-om-id="${esc(c.id)}" title="章英文名" style="flex:1;min-width:120px">
-          <button class="small" onclick="omSaveChapter('${esc(c.id)}')">保存</button>
-          <button class="small" ${ci === 0 ? 'disabled' : ''} onclick="omMoveChapter('${esc(c.id)}',-1)" title="上移">↑</button>
-          <button class="small" ${ci === outline.length - 1 ? 'disabled' : ''} onclick="omMoveChapter('${esc(c.id)}',1)" title="下移">↓</button>
-          <button class="small" style="color:var(--red)" onclick="omDeleteChapter('${esc(c.id)}','${esc(c.title_zh)}')">删除章</button>
+          <input type="number" min="1" step="1" value="${esc(cNo)}" data-om-ch="no" data-om-id="${esc(cid)}" title="章序号" style="width:90px">
+          <input type="text" value="${esc(cZh)}" data-om-ch="titleZh" data-om-id="${esc(cid)}" title="章中文名" style="flex:1;min-width:160px">
+          <input type="text" value="${esc(cEn)}" data-om-ch="titleEn" data-om-id="${esc(cid)}" title="章英文名" style="flex:1;min-width:120px">
+          <button class="small" onclick="omSaveChapter('${esc(cid)}')">保存</button>
+          <button class="small" ${ci === 0 ? 'disabled' : ''} onclick="omMoveChapter('${esc(cid)}',-1)" title="上移">↑</button>
+          <button class="small" ${ci === outline.length - 1 ? 'disabled' : ''} onclick="omMoveChapter('${esc(cid)}',1)" title="下移">↓</button>
+          <button class="small" style="color:var(--red)" onclick="omDeleteChapter('${esc(cid)}','${esc(c.title_zh)}')">删除章</button>
         </div>
         ${secHtml}
         <div class="row" style="border-top:1px solid var(--line);padding-top:8px;flex-wrap:wrap">
-          <input type="text" id="omSecNo-${esc(c.id)}" placeholder="节号，如 ${esc(c.no)}.1" style="width:140px">
-          <input type="text" id="omSecZh-${esc(c.id)}" placeholder="节中文名称" style="flex:1;min-width:150px">
-          <input type="text" id="omSecEn-${esc(c.id)}" placeholder="节英文名称（选填）" style="flex:1;min-width:120px">
-          <button class="small" onclick="omAddSection('${esc(c.id)}')">新增节</button>
+          <input type="text" id="omSecNo-${esc(cid)}" placeholder="节号，如 ${esc(cNo)}.1" style="width:140px">
+          <input type="text" id="omSecZh-${esc(cid)}" placeholder="节中文名称" style="flex:1;min-width:150px">
+          <input type="text" id="omSecEn-${esc(cid)}" placeholder="节英文名称（选填）" style="flex:1;min-width:120px">
+          <button class="small" onclick="omAddSection('${esc(cid)}')">新增节</button>
         </div>
       </details>`;
   }).join('');
+  OM_RENDERED = true;
 }
-
 async function omAddChapter() {
   omMsg('');
   try {
@@ -2599,6 +2655,38 @@ async function omDeleteSection(id, name) {
   try {
     await omCall('sectionDelete', { sectionId: id });
     omMsg('节已删除', true);
+    await omRefresh();
+  } catch (e) { omMsg(e.message || String(e)); }
+}
+
+// 一次性保存本页所有已修改的章与节（避免逐行保存导致其它改动被重渲染覆盖）
+async function omSaveAll() {
+  omMsg('');
+  let changed = 0;
+  try {
+    for (const c of outline) {
+      const cid = String(c.id);
+      const chNo = omInput('data-om-ch', 'no', cid).value.trim();
+      const chZh = omInput('data-om-ch', 'titleZh', cid).value.trim();
+      const chEn = omInput('data-om-ch', 'titleEn', cid).value.trim();
+      if (chNo !== String(c.no) || chZh !== String(c.title_zh || '') || chEn !== String(c.title_en || '')) {
+        await omCall('chapterUpdate', { id: cid, no: chNo, titleZh: chZh, titleEn: chEn });
+        changed++;
+      }
+      for (const sec of (c.sections || [])) {
+        const sid = String(sec.id);
+        const sNo = omInput('data-om-sec', 'no', sid).value.trim();
+        const sZh = omInput('data-om-sec', 'titleZh', sid).value.trim();
+        const sEn = omInput('data-om-sec', 'titleEn', sid).value.trim();
+        const sCh = omInput('data-om-sec', 'chapterId', sid).value;
+        if (sNo !== String(sec.no) || sZh !== String(sec.title_zh || '') ||
+            sEn !== String(sec.title_en || '') || String(sCh) !== String(sec.chapter_id || c.id)) {
+          await omCall('sectionUpdate', { id: sid, no: sNo, titleZh: sZh, titleEn: sEn, chapterId: sCh });
+          changed++;
+        }
+      }
+    }
+    omMsg(changed ? ('已保存全部 ' + changed + ' 处修改') : '没有检测到修改', true);
     await omRefresh();
   } catch (e) { omMsg(e.message || String(e)); }
 }
