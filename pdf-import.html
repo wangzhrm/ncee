@@ -1144,10 +1144,66 @@ async function runImport() {
   }
 }
 
+// 从续题 stem 中解析 A-D 选项行，返回 { stemTail, choices }。
+// 支持 "A. xxx" "A、xxx" "A xxx" "（A）xxx" 及全角字母，选项可跨行。
+function parseContinuationOptions(text) {
+  const s = String(text || '').trim();
+  if (!s) return { stemTail: '', choices: [] };
+  // 收集所有选项起始位置
+  const starts = [];
+  const re = /(?:^|[\s\n（(])([A-DＡ-Ｄ])\s*[\.．、:：\)）]?\s*/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const label = String.fromCharCode(m[1].charCodeAt(0) > 0xFF00 ? m[1].charCodeAt(0) - 0xFEE0 : m[1].charCodeAt(0));
+    if (!/^[A-D]$/.test(label)) continue;
+    // 必须是 A/B/C/D 的连续序列起点，避免把题干里单独的字母当选项
+    starts.push({ label, start: m.index + m[0].lastIndexOf(m[1]), end: re.lastIndex });
+  }
+  // 只保留形成 A→B→C→D 递增序列的最长一段
+  let best = [];
+  for (let a = 0; a < starts.length; a++) {
+    const seq = [starts[a]];
+    let want = starts[a].label.charCodeAt(0) + 1;
+    for (let b = a + 1; b < starts.length; b++) {
+      if (starts[b].label.charCodeAt(0) === want) {
+        seq.push(starts[b]);
+        want++;
+      }
+    }
+    if (seq.length > best.length) best = seq;
+  }
+  if (best.length < 2) return { stemTail: s, choices: [] };
+  const stemTail = s.slice(0, best[0].start).trim();
+  const choices = [];
+  for (let k = 0; k < best.length; k++) {
+    const from = best[k].end;
+    const to = k + 1 < best.length ? best[k + 1].start : s.length;
+    const txt = s.slice(from, to).trim().replace(/\s*\n\s*/g, ' ');
+    choices.push({ label: best[k].label, text: txt });
+  }
+  return { stemTail, choices };
+}
+
+// 判断 next 是否更像 title 那道题的续题（返回分数，越高越像）
+function continuationScore(title, next) {
+  let score = 0;
+  const tn = String(title.number || '').trim();
+  const nn = String(next.number || '').trim();
+  const ns = String(next.stem || '').trim();
+  if (nn && tn && nn === tn) score += 5;          // 题号相同：强信号
+  if (!nn) score += 2;                              // 无题号的续题常见
+  if (/^[A-DＡ-Ｄ][\.．、:：\)）]/.test(ns)) score += 4; // 续题以选项开头
+  if (ns.length < 30) score += 1;                   // 续文通常较短
+  if (!ns) score -= 3;
+  return score;
+}
+
 // 跨页题目合并 + 组装草稿：把被页面边缘截断的题与下一页续题拼成完整题目
 async function assembleDraft(pageResults, meta, file, pages) {
   const merged = [];
-  for (const p of pages) {
+  const pageList = pages.slice().sort((a, b) => a - b);
+  for (let pi = 0; pi < pageList.length; pi++) {
+    const p = pageList[pi];
     const pr = pageResults[p];
     if (!pr) continue;
     const qs = pr.questions.slice();
@@ -1155,31 +1211,46 @@ async function assembleDraft(pageResults, meta, file, pages) {
     for (let i = 0; i < qs.length; i++) {
       const q = Object.assign({}, qs[i]);
       let e = rs[i] || {};
-      // 页尾被截断的题：尝试与下一页第一题合并
-      if (q.truncated && i === qs.length - 1) {
-        const npr = pageResults[p + 1];
+      // 截断题：尝试与下一页最像续题的一题合并（不限于末题）
+      if (q.truncated) {
+        const np = pageList[pi + 1];
+        const npr = pageResults[np];
         if (npr && npr.questions.length) {
-          const nq = npr.questions[0];
-          const nstem = String(nq.stem || '').trim();
-          const isOptionEcho = /^[A-DＡ-Ｄ][\.．、:：]/.test(nstem) || nstem.length < 4;
-          if (nstem && !isOptionEcho) {
-            q.stem = String(q.stem || '').trim() + '\n' + nstem;
+          let bestIdx = -1, bestScore = 0;
+          npr.questions.forEach((cand, ci) => {
+            const sc = continuationScore(q, cand);
+            if (sc > bestScore) { bestScore = sc; bestIdx = ci; }
+          });
+          if (bestIdx >= 0) {
+            const nq = npr.questions[bestIdx];
+            const parsed = parseContinuationOptions(nq.stem);
+            const nstemTail = parsed.stemTail;
+            // 题干续文：凡非空且不是纯选项回显，就拼上去
+            if (nstemTail && !/^[A-DＡ-Ｄ][\.．、:：\)]/.test(nstemTail)) {
+              q.stem = String(q.stem || '').trim() + '\n' + nstemTail;
+            }
+            // 选项：优先用解析出的选项行，其次用续题自带 choices，取更完整的那份
+            let picked = parsed.choices;
+            if (picked.length < 2 && (nq.choices || []).length >= 2) picked = nq.choices;
+            const a = q.choices || [];
+            if (picked.length > a.length) q.choices = picked;
+            // 题型：任一题判多选则合并后为多选（避免跨页丢掉"（多选）"标记）
+            const multiHint = /多项|多选|有多个选项|不止一个|不定项|全部正确选项/.test(
+              String(q.stem || '') + ' ' + (q.choices || []).map(c => c && c.text || '').join(' '));
+            if (multiHint) q.type = 'multiple';
+            // 图形合并：每个 figure 自带 dataUrl 指向各自页，裁剪时各用各的
+            q.figures = (q.figures || []).concat(nq.figures || []);
+            q.truncated = !!nq.truncated;
+            // 用合并后的完整题干重新识别答案与题型
+            try {
+              const re = await call('enrichQuestions', { questions: [Object.assign({}, q, { figures: [] })] });
+              const got = re && re.results && re.results[0];
+              if (got) e = got;
+            } catch (_) {}
+            log(`第 ${p} 页截断题与第 ${np} 页续题已合并（续题选项 ${picked.length} 个）`);
+            npr.questions.splice(bestIdx, 1);
+            if (npr.results) npr.results.splice(bestIdx, 1);
           }
-          // 选项取更完整的那份（选择题选项常在下一页）
-          const a = q.choices || [], b = nq.choices || [];
-          if (b.length > a.length) q.choices = b;
-          // 图形合并：每个 figure 自带 dataUrl 指向各自页，裁剪时各用各的
-          q.figures = (q.figures || []).concat(nq.figures || []);
-          q.truncated = !!nq.truncated;
-          // 用合并后的完整题干重新识别答案
-          try {
-            const re = await call('enrichQuestions', { questions: [Object.assign({}, q, { figures: [] })] });
-            const got = re && re.results && re.results[0];
-            if (got) e = got;
-          } catch (_) {}
-          log(`第 ${p} 页末题与第 ${p + 1} 页续题已合并`);
-          npr.questions.shift();
-          npr.results.shift();
         }
       }
       delete q.truncated;
