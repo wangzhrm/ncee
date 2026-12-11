@@ -777,6 +777,22 @@ function wrapBareLatex(text) {
   return s;
 }
 
+// NCEE v22 反斜杠修复：AI 返回的 \frac / \text / \begin 等命令在 JSON 里
+// 只写了一个反斜杠时会被 JSON.parse 当成 \f / \t / \b 转义，落库后变成控制字符。
+// 这里按已知命令白名单把控制字符还原成 "\命令首字母"，避免误伤正常换行。
+function repairLatexControlChars(text) {
+  if (!text) return '';
+  let s = String(text);
+  s = s.replace(/\x08(?=(?:begin|boxed|binom|because|bot|bar|bmatrix))/g, '\\b');
+  s = s.replace(/\x0c(?=(?:dfrac|frac|forall|flat|fill|fbox))/g, '\\f');
+  s = s.replace(/\x09(?=(?:text|textbf|textit|times|to|triangle|theta|top|tan|tag))/g, '\\t');
+  s = s.replace(/\x0a(?=(?:ne|neq|neg|ni|nmid|notin|nrightarrow|nLeftarrow))/g, '\\n');
+  s = s.replace(/\x0d(?=(?:right|rho|rangle|rceil|rfloor))/g, '\\r');
+  // 兜底：孤立的 rac{ 基本都是 \frac{ 被吞掉 \f 后剩下的
+  s = s.replace(/(?<![A-Za-z\\])rac(?=\{)/g, '\\frac');
+  return s;
+}
+
 // Markdown 表格转 HTML 表格
 function markdownTablesToHtml(text) {
   if (!text) return '';
@@ -808,7 +824,7 @@ function markdownTablesToHtml(text) {
 // 题干/答案/选项的统一显示文本：先转表格，再包裸 LaTeX
 function displayText(text) {
   if (!text) return '';
-  let s = markdownTablesToHtml(text);
+  let s = markdownTablesToHtml(repairLatexControlChars(text));
   // 压缩 Markdown 段落留下的空行：pre-wrap 下每个 \n\n 都会撑出一整行空白
   s = s.replace(/\n{2,}/g, '\n');
   return wrapBareLatex(s);
@@ -1534,7 +1550,7 @@ function mountGraphs(id, d) {
 // ---------- 源码：复制 / 弹窗编辑 ----------
 function sourceOf(m, i, kind) {
   const d = STORE[m][i];
-  return kind === 'answer' ? (d.answer_text || '') : (d.stem || '');
+  return repairLatexControlChars(kind === 'answer' ? (d.answer_text || '') : (d.stem || ''));
 }
 
 async function copyCode(m, i, kind) {
@@ -2067,6 +2083,10 @@ async function saveAll() {
     const payload = STORE.draft.map(d => {
       const q = {};
       for (const k of Object.keys(d)) if (!k.startsWith('_')) q[k] = d[k];
+      // NCEE v22：旧草稿里被 JSON.parse 吞掉的反斜杠在入库前先还原
+      if (q.stem) q.stem = repairLatexControlChars(q.stem);
+      if (q.answer_text) q.answer_text = repairLatexControlChars(q.answer_text);
+      if (Array.isArray(q.choices)) q.choices = q.choices.map(c => Object.assign({}, c, { text: repairLatexControlChars(c.text) }));
       // v21：整页图只带云端短引用，不再带 base64
       const pageUrl = d._pageDataUrl ? pageRefs.get(d._pageDataUrl) : null;
       if (pageUrl) q.pageUrl = pageUrl;
