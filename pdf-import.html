@@ -1470,11 +1470,11 @@ function cardHtml(m, i) {
 
   // 题干/答案的源码按钮：一键复制、弹窗编辑
   const stemBtns = `<span class="code-tools">
-      <button class="ghost small" onclick="copyCode('${m}', ${i}, 'stem')" title="复制题干源码">复制代码</button>
+      <button class="ghost small" onclick="copyCode('${m}', ${i}, 'stem')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制题干源码'}">复制代码</button>
       <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'stem')" title="编辑题干源码">编辑代码</button>
     </span>`;
   const ansBtns = `<span class="code-tools">
-      <button class="ghost small" onclick="copyCode('${m}', ${i}, 'answer')" title="复制答案源码">复制代码</button>
+      <button class="ghost small" onclick="copyCode('${m}', ${i}, 'answer')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制答案源码'}">复制代码</button>
       <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'answer')" title="编辑答案源码">编辑代码</button>
     </span>`;
 
@@ -1552,10 +1552,22 @@ function sourceOf(m, i, kind) {
   const d = STORE[m][i];
   return repairLatexControlChars(kind === 'answer' ? (d.answer_text || '') : (d.stem || ''));
 }
+// NCEE v23：选择题（单选/多选）复制源码时，题干与全部选项一起复制，整题可直接粘贴
+function fullSourceOf(m, i, kind) {
+  const d = STORE[m][i];
+  if (!isNceeMc(d)) return sourceOf(m, i, kind);
+  const parts = [repairLatexControlChars(d.stem || '')];
+  (d.choices || []).forEach((c, j) => {
+    const lab = repairLatexControlChars(c.label || String.fromCharCode(65 + j));
+    const txt = repairLatexControlChars(c.text || '');
+    parts.push(`${lab}. ${txt}`);
+  });
+  return parts.join('\n');
+}
 
 async function copyCode(m, i, kind) {
-  const text = sourceOf(m, i, kind);
-  const label = kind === 'answer' ? '答案' : '题干';
+  const text = fullSourceOf(m, i, kind);
+  const label = isNceeMc(STORE[m][i]) ? '题目与选项' : (kind === 'answer' ? '答案' : '题干');
   try {
     await navigator.clipboard.writeText(text);
     log(`已复制${label}源码`);
