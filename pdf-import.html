@@ -1365,14 +1365,29 @@ async function assembleDraft(pageResults, meta, file, pages) {
 function renderList(m) {
   const list = STORE[m];
   if (m === 'lib') {
-    // 按「PDF 文件 → 第 N 题」升序，和卡片上显示的 importIndex 序号一致
+    // NCEE v24：先按目录顺序（章 → 节），同一节内按题号(识别序号)升序。
+    // outline 本身已按云端 ord / no 排好序；未分配章/节的题目排在最后。
     const numOf = v => { const n = parseInt(String(v ?? ''), 10); return Number.isFinite(n) ? n : 0; };
     const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'zh-CN', { numeric: true });
+    const BIG = 1e9;
+    const chapterOrder = id => {
+      const k = outline.findIndex(c => String(c.id) === String(id));
+      return k >= 0 ? k : BIG;
+    };
+    const sectionOrder = (chapterId, sectionId) => {
+      if (!sectionId) return BIG;
+      const ch = outline.find(c => String(c.id) === String(chapterId));
+      if (!ch) return BIG;
+      const k = (ch.sections || []).findIndex(x => String(x.id) === String(sectionId));
+      return k >= 0 ? k : BIG;
+    };
     list.sort((a, b) =>
-      natCmp(a.fileName, b.fileName) ||
-      ((Number(a.importIndex) || 1e9) - (Number(b.importIndex) || 1e9)) ||
-      ((Number(a.page) || 0) - (Number(b.page) || 0)) ||
-      numOf(a.number) - numOf(b.number));
+      chapterOrder(a.chapterId) - chapterOrder(b.chapterId) ||
+      sectionOrder(a.chapterId, a.sectionId) - sectionOrder(b.chapterId, b.sectionId) ||
+      ((Number(a.importIndex) || BIG) - (Number(b.importIndex) || BIG)) ||
+      ((Number(a.page) || BIG) - (Number(b.page) || BIG)) ||
+      numOf(a.number) - numOf(b.number) ||
+      natCmp(a.fileName, b.fileName));
   }
   if (m === 'draft') {
     list.sort((a, b) => a.page - b.page);
