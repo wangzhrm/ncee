@@ -7,6 +7,22 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <title>NCEE 高考数学 题库</title>
+<script>
+  window.NCEE_SHARE_MODE = /[?&]share=/.test(location.search);
+  window.NCEE_SHARE_ID = window.NCEE_SHARE_MODE
+    ? decodeURIComponent((location.search.match(/[?&]share=([^&]*)/) || [])[1] || '')
+    : '';
+</script>
+<style>
+  body.share-mode header, body.share-mode main, body.share-mode #answerToggle { display: none !important; }
+  body.share-mode { background: #fff; padding: 0; }
+  #shareView { max-width: 860px; margin: 0 auto; padding: 28px 24px 60px; color: #1b2432; font-size: 15px; line-height: 1.7; }
+  #shareView .share-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px 20px; background: #fff; }
+  #shareView .share-options { margin-top: 14px; display: grid; gap: 8px; }
+  #shareView .rendered { background: none; border: none; padding: 0; margin: 0; white-space: pre-wrap; }
+  #shareView img { max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 4px; }
+  #shareView .katex { font-size: 1.02em; }
+</style>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
 <style>
   html { -webkit-text-size-adjust: 100%; }
@@ -444,6 +460,13 @@
   }
 
   async function start() {
+    if (window.NCEE_SHARE_MODE) {
+      document.documentElement.classList.remove('admin-locked');
+      const gateBox = document.getElementById('adminGateBox');
+      if (gateBox) gateBox.remove();
+      resolveGate(true);
+      return;
+    }
     const token = localStorage.getItem(TOKEN_KEY);
     if (token) {
       try {
@@ -914,11 +937,46 @@ async function ensureLogin() {
 
 async function init() {
   const qs = new URLSearchParams(location.search);
+  if (window.NCEE_SHARE_MODE) {
+    document.documentElement.classList.remove('admin-locked');
+    document.body.classList.add('share-mode');
+    return initShare();
+  }
   if (qs.get('tab') === 'lib') showTab('lib');
   if (qs.get('tab') === 'outline') showTab('outline');
   setStatus('登录中…');
   await loadData(true);
   if (qs.get('openKp') === '1') openKpTree();
+}
+
+// NCEE v25：免登录分享视图，只显示题干、图片和选项；不含答案/解析/来源/章节
+async function initShare() {
+  setStatus('');
+  let host = document.getElementById('shareView');
+  if (!host) { host = document.createElement('div'); host.id = 'shareView'; document.body.appendChild(host); }
+  host.innerHTML = '<div style="color:#667085">正在加载题目…</div>';
+  try {
+    await ensureLogin();
+    const q = await call('shareQuestion', { id: window.NCEE_SHARE_ID });
+    renderShareQuestion(host, q);
+  } catch (e) {
+    host.innerHTML = '<div style="color:#c53030">加载失败：' + esc(e.message || String(e)) + '</div>';
+  }
+}
+function renderShareQuestion(host, q) {
+  const mc = !!(q && (q.examPart === 'single' || q.examPart === 'multiple' || q.type === 'mc'));
+  const figs = Array.isArray(q.figures) ? q.figures.filter(f => f && f.url) : [];
+  let html = '<div class="share-card">';
+  html += renderWithFigures(q.stem || '', figs, 'share');
+  if (mc) {
+    html += '<div class="share-options">' + (Array.isArray(q.choices) ? q.choices : []).map((c, j) => {
+      const lab = c.label || String.fromCharCode(65 + j);
+      return '<div>' + esc(lab) + '. ' + displayText(c.text || '') + '</div>';
+    }).join('') + '</div>';
+  }
+  html += '</div>';
+  host.innerHTML = html;
+  renderMath(host);
 }
 
 // 返回 true=云端已连接；false=鉴权失败
@@ -1483,14 +1541,19 @@ function cardHtml(m, i) {
   const partOpts = NCEE_PART_KEYS.map(p =>
     `<option value="${p}" ${d.examPart === p ? 'selected' : ''}>${NCEE_PART_LABEL[p]}</option>`).join('');
 
-  // 题干/答案的源码按钮：一键复制、弹窗编辑
+  // 题干/答案的源码按钮：一键复制、弹窗编辑；题库题目可复制免登录分享链接
+  const shareBtn = (m === 'lib' && d.id)
+    ? `<button class="ghost small" onclick="copyShareLink('${m}', ${i})" title="复制仅含题目与选项的分享链接">分享此题</button>`
+    : '';
   const stemBtns = `<span class="code-tools">
       <button class="ghost small" onclick="copyCode('${m}', ${i}, 'stem')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制题干源码'}">复制代码</button>
       <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'stem')" title="编辑题干源码">编辑代码</button>
+      ${shareBtn}
     </span>`;
   const ansBtns = `<span class="code-tools">
       <button class="ghost small" onclick="copyCode('${m}', ${i}, 'answer')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制答案源码'}">复制代码</button>
       <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'answer')" title="编辑答案源码">编辑代码</button>
+      ${shareBtn}
     </span>`;
 
   const multi = isNceeMulti(d);
@@ -1598,6 +1661,29 @@ async function copyCode(m, i, kind) {
     document.body.removeChild(ta);
     log(ok ? `已复制${label}源码` : '复制失败，请手动选择');
   }
+}
+
+// NCEE v25：复制免登录分享链接（仅题干与选项，不含答案）
+function copyShareLink(m, i) {
+  const d = STORE[m][i];
+  if (!d || !d.id) { alert('该题尚未入库，无法分享'); return; }
+  const url = location.origin + location.pathname + '?share=' + encodeURIComponent(d.id);
+  (async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      log('已复制分享链接（无需登录，仅含题目与选项）');
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      log(ok ? '已复制分享链接（无需登录，仅含题目与选项）' : '复制失败，请手动复制');
+    }
+  })();
 }
 
 let codeCtx = null;
