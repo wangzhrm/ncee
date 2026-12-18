@@ -1691,8 +1691,11 @@ let codeCtx = null;
 function openCodeModal(m, i, kind) {
   const d = STORE[m][i];
   codeCtx = { m, i, kind, mc: isNceeMc(d) };
-  $('#codeModalTitle').textContent = isNceeMc(d) ? '编辑题目与选项源码' : '编辑题目与答案源码';
-  $('#codeModalHint').textContent = '支持 $LaTeX$ / $$…$$；修改后点「保存」，题库中的改动会直接写回数据库。';
+  // NCEE v26 选择题答案编辑：选择题弹窗也允许直接改正确答案字母
+  $('#codeModalTitle').textContent = isNceeMc(d) ? '编辑题目、选项与正确答案' : '编辑题目与答案源码';
+  $('#codeModalHint').textContent = isNceeMc(d)
+    ? '支持 $LaTeX$ / $$…$$；下方「正确答案字母」可改答案（单选填 A，多选填 ACD）。修改后点「保存」写回数据库。'
+    : '支持 $LaTeX$ / $$…$$；修改后点「保存」，题库中的改动会直接写回数据库。';
   const fields = [`<label for="codeStem">题干源码</label><textarea id="codeStem" class="code-field" data-role="stem" spellcheck="false">${esc(d.stem || '')}</textarea>`];
   // 题干图片紧跟题干；选择题再列选项，自由题再列答案与解答图片
   fields.push(imageBlockHtml('codeImageRows', '题目图片 URL（一图一框；留空即删除该图片）'));
@@ -1702,6 +1705,8 @@ function openCodeModal(m, i, kind) {
       fields.push(`<label for="codeChoice${j}">${esc(label)} 选项源码</label>` +
         `<textarea id="codeChoice${j}" class="code-field code-option" data-role="choice" data-index="${j}" spellcheck="false">${esc(c.text || '')}</textarea>`);
     });
+    fields.push(`<label for="codeMcAnswer">正确答案字母（单选填 A/B/C/D，多选可填 ACD）</label>` +
+      `<input id="codeMcAnswer" type="text" data-role="answer-mc" value="${esc(answerLetters(d.answer_mc))}" placeholder="例如：AC" autocomplete="off" style="width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace">`);
   } else {
     fields.push(`<label for="codeAnswer">答案源码</label><textarea id="codeAnswer" class="code-field" data-role="answer" spellcheck="false">${esc(d.answer_text || '')}</textarea>`);
     fields.push(imageBlockHtml('codeAnsImageRows', '解答图片 URL（一图一框；留空即删除该图片）'));
@@ -1711,7 +1716,9 @@ function openCodeModal(m, i, kind) {
   if (d.type !== 'mc') fillImageRows('codeAnsImageRows', d.answerFigures);
   $('#codeModalMsg').textContent = '';
   $('#codeModal').classList.remove('hidden');
-  const focusEl = kind === 'answer' && !codeCtx.mc ? $('#codeAnswer') : $('#codeStem');
+  const focusEl = codeCtx.mc
+    ? (kind === 'answer' ? $('#codeMcAnswer') : $('#codeStem'))
+    : (kind === 'answer' ? $('#codeAnswer') : $('#codeStem'));
   if (focusEl) focusEl.focus();
 }
 
@@ -1826,6 +1833,15 @@ async function saveCodeModal() {
       if (d.choices && d.choices[j]) d.choices[j].text = f.value;
     });
     patch.choices = d.choices || [];
+    // NCEE v26 选择题答案：把输入的字母归一化后写回 answer_mc（空值 = 清除答案）
+    const mcAnsEl = $('#codeModalFields').querySelector('[data-role="answer-mc"]');
+    if (mcAnsEl) {
+      const letters = answerLetters(mcAnsEl.value);
+      if (letters !== answerLetters(d.answer_mc)) d.answer_source = 'manual';
+      d.answer_mc = letters || null;
+      patch.answer_mc = d.answer_mc;
+      patch.answer_source = d.answer_source;
+    }
   } else {
     const ansEl = fields.find(f => f.dataset.role === 'answer');
     if (ansEl) {
