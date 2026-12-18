@@ -1547,7 +1547,7 @@ function cardHtml(m, i) {
     : '';
   const stemBtns = `<span class="code-tools">
       <button class="ghost small" onclick="copyCode('${m}', ${i}, 'stem')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制题干源码'}">复制代码</button>
-      <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'stem')" title="编辑题干源码">编辑代码</button>
+      <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'stem')" title="${isNceeMc(d) ? '编辑题干、选项与正确答案' : '编辑题干源码'}">编辑代码</button><!-- NCEE v27 选择题编辑提示 -->
       ${shareBtn}
     </span>`;
   const ansBtns = `<span class="code-tools">
