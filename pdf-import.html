@@ -738,6 +738,24 @@ async function cropFigureFromBase64(pageDataUrl, bbox) {
   }
 }
 
+// ---------- NCEE v30 滚动位置保持 ----------
+function stashScroll() { return window.scrollY || window.pageYOffset || 0; }
+function restoreScroll(y) {
+  if (typeof y !== 'number' || !Number.isFinite(y)) return;
+  const go = () => {
+    try { window.scrollTo({ top: y, left: 0, behavior: 'instant' }); }
+    catch (_) { window.scrollTo(0, y); }
+  };
+  go();
+  requestAnimationFrame(() => { go(); requestAnimationFrame(go); });
+}
+function renderListKeepScroll(m, y) {
+  const pos = typeof y === 'number' ? y : stashScroll();
+  renderList(m);
+  restoreScroll(pos);
+  return pos;
+}
+
 // ---------- 基础 ----------
 function setStatus(t) { $('#status').textContent = t; }
 function log(msg) { const el = $('#log'); el.textContent += msg + '\n'; el.scrollTop = el.scrollHeight; }
@@ -1123,7 +1141,8 @@ function toggleAnswers() {
   btn.dataset.tip = hidden ? '显示答案' : '隐藏答案';
   btn.classList.toggle('on', !hidden);
   // 隐藏答案时选项不预选，显示答案时恢复题库里存的答案，并清掉刚才的自测提示
-  renderList('lib');
+  // NCEE v30：整体重建列表后恢复原滚动位置，避免页面跳回顶部
+  renderListKeepScroll('lib');
 }
 
 // 右上角「修改分类」：在只读文本与可编辑下拉之间切换
@@ -1132,8 +1151,10 @@ function toggleClassify() {
   const btn = $('#classifyToggle');
   btn.textContent = EDIT_CLASSIFY ? '完成修改' : '修改分类';
   btn.classList.toggle('on', EDIT_CLASSIFY);
-  renderList('draft');
-  renderList('lib');
+  // NCEE v30：两个列表一起重绘，只记录一次滚动位置
+  const y = stashScroll();
+  renderListKeepScroll('draft', y);
+  renderListKeepScroll('lib', y);
 }
 
 // ---------- 导入 ----------
@@ -1718,7 +1739,7 @@ let codeCtx = null;
 // 弹窗一次显示题干源码 + 所有选项源码（选择题）或答案源码（自由题）
 function openCodeModal(m, i, kind) {
   const d = STORE[m][i];
-  codeCtx = { m, i, kind, mc: isNceeMc(d) };
+  codeCtx = { m, i, kind, mc: isNceeMc(d), scrollY: stashScroll() };
   // NCEE v26 选择题答案编辑：选择题弹窗也允许直接改正确答案字母
   $('#codeModalTitle').textContent = isNceeMc(d) ? '编辑题目、选项与正确答案' : '编辑题目与答案源码';
   $('#codeModalHint').textContent = isNceeMc(d)
@@ -1747,7 +1768,8 @@ function openCodeModal(m, i, kind) {
   const focusEl = codeCtx.mc
     ? (kind === 'answer' ? $('#codeMcAnswer') : $('#codeStem'))
     : (kind === 'answer' ? $('#codeAnswer') : $('#codeStem'));
-  if (focusEl) focusEl.focus();
+  // NCEE v30：聚焦弹窗内输入框时不要滚动背景页面
+  if (focusEl) { try { focusEl.focus({ preventScroll: true }); } catch (_) { focusEl.focus(); } }
 }
 
 function imageBlockHtml(containerId, label) {
@@ -1865,13 +1887,17 @@ function renumberFigures(text, map) {
 }
 
 function closeCodeModal() {
+  // NCEE v30：关闭弹窗后回到打开前的题目位置
+  const y = codeCtx && typeof codeCtx.scrollY === 'number' ? codeCtx.scrollY : null;
   $('#codeModal').classList.add('hidden');
   $('#codeModalFields').innerHTML = '';
   codeCtx = null;
+  restoreScroll(y);
 }
 
 async function saveCodeModal() {
   if (!codeCtx) return;
+  const y = typeof codeCtx.scrollY === 'number' ? codeCtx.scrollY : stashScroll();
   const { m, i } = codeCtx;
   const d = STORE[m][i];
   const fields = Array.from($('#codeModalFields').querySelectorAll('textarea.code-field'));
@@ -1924,8 +1950,10 @@ async function saveCodeModal() {
   } else if (m === 'draft') {
     log('题目源码已更新');
   }
+  // NCEE v30：先重绘再恢复滚动，避免重建列表后页面跳到顶部
   closeCodeModal();
   renderList(m);
+  restoreScroll(y);
 }
 
 // 多选题：勾选/取消某个选项，答案按字母集合保存；隐藏答案时为自测，不改动数据
@@ -2036,6 +2064,7 @@ function openFigureEditor(m, i, j, kind) {
   const list = figList(d, kind);
   FIG_EDITOR.m = m; FIG_EDITOR.i = i; FIG_EDITOR.j = j; FIG_EDITOR.kind = kind || 'figures';
   FIG_EDITOR.mode = 'store'; FIG_EDITOR.callback = null;
+  FIG_EDITOR.scrollY = stashScroll();
   const f = j >= 0 ? (list[j] || {}) : {};
   // v20：底图优先「整页图」。有整页图时 bbox 是相对整页的归一化坐标，直接沿用；
   // 旧题没有整页图、只能用已裁剪小图当底图时，把框重置为全图，避免坐标错位。
@@ -2146,7 +2175,9 @@ async function saveFigureList() {
     await call('updateQuestion', { id: d.id, patch });
     setStatus('图片已保存 · ' + new Date().toLocaleTimeString('zh-CN'));
   }
-  closeFigureEditor(); renderList(m);
+  // NCEE v30：图片弹窗保存后同样保留原来的浏览位置
+  const y = typeof FIG_EDITOR.scrollY === 'number' ? FIG_EDITOR.scrollY : stashScroll();
+  closeFigureEditor(); renderListKeepScroll(m, y);
 }
 async function applyFigureCrop() {
   const { m, i, j, kind, mode, callback } = FIG_EDITOR;
