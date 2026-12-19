@@ -1295,6 +1295,27 @@ function isSubQuestionContinuation(text) {
   return false;
 }
 
+// NCEE v32：PDF 分页/分栏常把常用词从中间切断（上一题尾「的函」+ 下一题头「数关系为」）。
+// 这类续题往往没有题号，仅靠小问编号 / A-D 选项打分会漏判。
+const BRIDGE_WORDS = [
+  '函数','数关系','关系','方程','等式','不等式','数列','向量','复数','集合','概率','统计',
+  '导数','积分','定义域','值域','单调','奇偶','周期','最值','极值','切线','斜率','距离',
+  '面积','体积','角度','焦点','准线','离心','椭圆','双曲','抛物','直线','平面','空间',
+  '范围','取值','证明','求解','计算','解析','表达','通项','充分','必要','条件','结论',
+  '实数','整数','正数','负数','常数','变量','自变量','因变量','期望','方差','回归','检验',
+  '样本','事件','随机','排列','组合','二项','展开','系数','定理','应用','实际','模型',
+  '增长','衰减','半衰','质量','时间','初始','单位','大约','约为','参考','数据','选择',
+  '选项','下列','正确','错误','说法','其中','过程','结果','公式','图象','图像',
+  '已知','如果','那么','所以','因为','于是','从而','因此','可得','满足'
+];
+function bridgeContinuation(prevStem, nextStem) {
+  const p = String(prevStem || '').replace(/\s+/g, '').slice(-4);
+  const n = String(nextStem || '').replace(/\s+/g, '').slice(0, 4);
+  if (!p || !n) return false;
+  const joint = p + n;
+  return BRIDGE_WORDS.some(w => joint.includes(w));
+}
+
 // 判断一题是否明显是一道「新题」而非上一题的续文。
 // 新题标记：例N/变式N/巩固N/练习N/跟踪训练N 标签，或来源年份（2024·xx卷），或明确数字题号。
 // 双栏 PDF 里左栏末题截断时，右栏开头的新题绝不能被当作续文粘上去。
@@ -1320,6 +1341,12 @@ function continuationScore(title, next) {
   if (looksLikeFreshQuestion(next, tn)) return -100;
   const nn = String(next.number || '').trim();
   const ns = String(next.stem || '').trim();
+  // v32：断句桥接（「的函」+「数关系为」）是跨页续文的强信号，即使续题没有题号
+  const bridged = bridgeContinuation(String(title.stem || ''), ns);
+  if (bridged) score += 6;
+  if (bridged && !nn) score += 2;
+  // 续题带选项、主问题没有选项：选择题续文的强信号
+  if (!nn && (next.choices || []).length >= 2 && !(title.choices || []).length) score += 2;
   // 续题以「小问编号」开头（(2)/(3)/（4）/①②③）：跨页解答题续文的最强信号
   if (isSubQuestionContinuation(ns)) {
     score += 5;
@@ -1359,7 +1386,10 @@ function absorbContinuation(q, nq) {
   const parsed = parseContinuationOptions(nq.stem);
   const nstemTail = parsed.stemTail;
   if (nstemTail && !/^[A-DＡ-Ｄ][\.．、:：\)]/.test(nstemTail)) {
-    q.stem = String(q.stem || '').trim() + '\n' + nstemTail;
+    // v32：断句续接要把「的函」+「数关系为」直接拼成「的函数关系为」，不能插换行
+    q.stem = bridgeContinuation(q.stem, nq.stem)
+      ? String(q.stem || '').trim() + nstemTail
+      : String(q.stem || '').trim() + '\n' + nstemTail;
   }
   let picked = parsed.choices;
   if (picked.length < 2 && (nq.choices || []).length >= 2) picked = nq.choices;
@@ -1389,17 +1419,26 @@ async function assembleDraft(pageResults, meta, file, pages) {
       const q = Object.assign({}, qs[i]);
       let e = rs[i] || {};
       let didMerge = false;
-      if (q.truncated) {
+      // v32：即使解析器没标 truncated，只要发现断句桥接也尝试合并
+      const sameCands = qs.slice(i + 1).filter((_, k) => !used.has(i + 1 + k));
+      const bridgeSame = sameCands.some(c =>
+        !c.number && bridgeContinuation(q.stem, c.stem) && !looksLikeFreshQuestion(c, q.number));
+      const npEarly = pageList[pi + 1];
+      const nprEarly = pageResults[npEarly];
+      let bridgeNext = !!(nprEarly && nprEarly.questions.some(c =>
+        !c.number && bridgeContinuation(q.stem, c.stem) && !looksLikeFreshQuestion(c, q.number)));
+      if (q.truncated || bridgeSame || bridgeNext) {
         // ① 同页跨栏：左栏末题被栏底截断，续文排在右栏开头（阅读顺序在本页靠后）
         const sameHit = findContinuationCandidate(q, qs, i + 1, used);
         if (sameHit) {
           const picked = absorbContinuation(q, qs[sameHit.idx]);
           used.add(sameHit.idx);
           didMerge = true;
+          bridgeNext = false; // 已在本页合并，不再跨页重复合并
           log(`第 ${p} 页左栏截断题与右栏续题已合并（续题选项 ${picked} 个）`);
         }
         // ② 跨页：若仍截断，再与下一页最像续题的一题合并
-        if (q.truncated) {
+        if (q.truncated || bridgeNext) {
           const np = pageList[pi + 1];
           const npr = pageResults[np];
           if (npr && npr.questions.length) {
