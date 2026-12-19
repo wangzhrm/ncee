@@ -1469,12 +1469,20 @@ async function assembleDraft(pageResults, meta, file, pages) {
 }
 
 // ---------- 渲染 ----------
+// 题号确定性比较：例N 在前、变式N 在后，同前缀按数字升序，最后用原字符串兜底。
+// 避免 parseInt('例5') === parseInt('变式3') === 0 造成排序键相等。
+function numberCmp(va, vb) {
+  const sa = String(va ?? '').trim(), sb = String(vb ?? '').trim();
+  const rank = s => (/^变式/.test(s) ? 1 : (/^例/.test(s) || /^\d/.test(s) ? 0 : 2));
+  const num = s => { const m = s.match(/\d+/); return m ? parseInt(m[0], 10) : 0; };
+  return rank(sa) - rank(sb) || num(sa) - num(sb) || sa.localeCompare(sb, 'zh-CN', { numeric: true });
+}
 function renderList(m) {
   const list = STORE[m];
   if (m === 'lib') {
     // NCEE v24：先按目录顺序（章 → 节），同一节内按题号(识别序号)升序。
     // outline 本身已按云端 ord / no 排好序；未分配章/节的题目排在最后。
-    const numOf = v => { const n = parseInt(String(v ?? ''), 10); return Number.isFinite(n) ? n : 0; };
+    // v31：末级用 id 兜底，任何键都相等时也不依赖云端返回顺序。
     const natCmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'zh-CN', { numeric: true });
     const BIG = 1e9;
     const chapterOrder = id => {
@@ -1493,8 +1501,9 @@ function renderList(m) {
       sectionOrder(a.chapterId, a.sectionId) - sectionOrder(b.chapterId, b.sectionId) ||
       ((Number(a.importIndex) || BIG) - (Number(b.importIndex) || BIG)) ||
       ((Number(a.page) || BIG) - (Number(b.page) || BIG)) ||
-      numOf(a.number) - numOf(b.number) ||
-      natCmp(a.fileName, b.fileName));
+      numberCmp(a.number, b.number) ||
+      natCmp(a.fileName, b.fileName) ||
+      String(a.id).localeCompare(String(b.id)));
   }
   if (m === 'draft') {
     list.sort((a, b) => a.page - b.page);
