@@ -1898,17 +1898,16 @@ function openCodeModal(m, i, kind) {
   // NCEE v26 选择题答案编辑：选择题弹窗也允许直接改正确答案字母
   $('#codeModalTitle').textContent = isNceeMc(d) ? '编辑题目、选项与正确答案' : '编辑题目与答案源码';
   $('#codeModalHint').textContent = isNceeMc(d)
-    ? '支持 $LaTeX$ / $$…$$；下方「正确答案字母」可改答案（单选填 A，多选填 ACD）。修改后点「保存」写回数据库。'
+    ? '支持 $LaTeX$ / $$…$$；可点「+ 添加选项」补全选项、点「删除」移除多余选项；下方「正确答案字母」可改答案（单选填 A，多选填 ACD）。修改后点「保存」写回数据库。'
     : '支持 $LaTeX$ / $$…$$；修改后点「保存」，题库中的改动会直接写回数据库。';
   const fields = [`<label for="codeStem">题干源码</label><textarea id="codeStem" class="code-field" data-role="stem" spellcheck="false">${esc(d.stem || '')}</textarea>`];
   // 题干图片紧跟题干；选择题再列选项，自由题再列答案与解答图片
   fields.push(imageBlockHtml('codeImageRows', '题目图片 URL（一图一框；留空即删除该图片）'));
   if (isNceeMc(d)) {
-    (d.choices || []).forEach((c, j) => {
-      const label = c.label || String.fromCharCode(65 + j);
-      fields.push(`<label for="codeChoice${j}">${esc(label)} 选项源码</label>` +
-        `<textarea id="codeChoice${j}" class="code-field code-option" data-role="choice" data-index="${j}" spellcheck="false">${esc(c.text || '')}</textarea>`);
-    });
+    // NCEE v34：选项改为可增删的行列表，新增的 C/D 也能随保存写回
+    fields.push(`<label>选项源码（点「+ 添加选项」补全缺失选项；保存后按 A、B、C… 编号）</label>` +
+      `<div id="codeChoiceRows"></div>` +
+      `<button class="ghost small" type="button" onclick="addChoice()">+ 添加选项</button>`);
     fields.push(`<label for="codeMcAnswer">正确答案字母（单选填 A/B/C/D，多选可填 ACD）</label>` +
       `<input id="codeMcAnswer" type="text" data-role="answer-mc" value="${esc(answerLetters(d.answer_mc))}" placeholder="例如：AC" autocomplete="off" style="width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace">`);
   } else {
@@ -1916,6 +1915,10 @@ function openCodeModal(m, i, kind) {
     fields.push(imageBlockHtml('codeAnsImageRows', '解答图片 URL（一图一框；留空即删除该图片）'));
   }
   $('#codeModalFields').innerHTML = fields.join('');
+  if (isNceeMc(d)) {
+    (d.choices || []).forEach((c, j) => addChoiceRow(c.label || String.fromCharCode(65 + j), c.text || '', j));
+    if (!(d.choices || []).length) addChoiceRow('A', '', -1);
+  }
   fillImageRows('codeImageRows', d.figures);
   if (d.type !== 'mc') fillImageRows('codeAnsImageRows', d.answerFigures);
   $('#codeModalMsg').textContent = '';
@@ -1925,6 +1928,49 @@ function openCodeModal(m, i, kind) {
     : (kind === 'answer' ? $('#codeAnswer') : $('#codeStem'));
   // NCEE v30：聚焦弹窗内输入框时不要滚动背景页面
   if (focusEl) { try { focusEl.focus({ preventScroll: true }); } catch (_) { focusEl.focus(); } }
+}
+
+// NCEE v34：编辑代码弹窗里的选项增删（最多 A-D 四个，与答案字母范围一致）
+function nextChoiceLabel() {
+  const used = new Set(
+    Array.from(document.querySelectorAll('#codeChoiceRows textarea.code-option'))
+      .map(t => String(t.dataset.label || '').toUpperCase()).filter(Boolean)
+  );
+  for (let i = 0; i < 4; i++) {
+    const L = String.fromCharCode(65 + i);
+    if (!used.has(L)) return L;
+  }
+  return '';
+}
+function addChoiceRow(label, text, index) {
+  const box = document.getElementById('codeChoiceRows');
+  if (!box) return null;
+  const L = String(label || nextChoiceLabel() || 'A').toUpperCase();
+  const idx = (typeof index === 'number') ? index : -1;
+  const row = document.createElement('div');
+  row.className = 'choice-row';
+  row.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin:4px 0';
+  row.innerHTML =
+    `<span style="flex:0 0 18px;font-weight:600;line-height:26px">${esc(L)}</span>` +
+    `<textarea class="code-field code-option" data-role="choice" data-index="${idx}" data-label="${esc(L)}" ` +
+      `spellcheck="false" style="flex:1;min-height:64px">${esc(text || '')}</textarea>` +
+    `<button class="ghost small" type="button" title="删除该选项" onclick="this.parentElement.remove()">删除</button>`;
+  box.appendChild(row);
+  return row;
+}
+function addChoice() {
+  const box = document.getElementById('codeChoiceRows');
+  if (!box) return;
+  if (box.querySelectorAll('.choice-row').length >= 4) {
+    const msg = $('#codeModalMsg');
+    if (msg) msg.textContent = '选择题最多 4 个选项（A-D）';
+    return;
+  }
+  const row = addChoiceRow(nextChoiceLabel(), '', -1);
+  if (row) {
+    const ta = row.querySelector('textarea');
+    try { ta.focus({ preventScroll: true }); } catch (_) { ta.focus(); }
+  }
 }
 
 function imageBlockHtml(containerId, label) {
@@ -2066,11 +2112,19 @@ async function saveCodeModal() {
 
   const patch = { stem: d.stem, figures: d.figures };
   if (isNceeMc(d)) {
-    fields.filter(f => f.dataset.role === 'choice').forEach(f => {
-      const j = Number(f.dataset.index);
-      if (d.choices && d.choices[j]) d.choices[j].text = f.value;
+    // NCEE v34：按弹窗内选项行顺序重建 choices，新增 / 删除都能写回
+    const rows = Array.from($('#codeModalFields').querySelectorAll('#codeChoiceRows .choice-row'));
+    const rebuilt = rows.map((row, k) => {
+      const ta = row.querySelector('textarea.code-option');
+      const oldIdx = Number(ta && ta.dataset.index);
+      const base = (oldIdx >= 0 && d.choices && d.choices[oldIdx]) ? { ...d.choices[oldIdx] } : {};
+      const origLabel = String(base.label || (ta && ta.dataset.label) || '').toUpperCase();
+      // 标准 A-D 字母按当前顺序重编号；自定义标签（如 ①②③）原样保留
+      const label = /^[A-D]$/.test(origLabel) ? String.fromCharCode(65 + k) : origLabel;
+      return { ...base, label: label || String.fromCharCode(65 + k), text: ta ? ta.value : '' };
     });
-    patch.choices = d.choices || [];
+    d.choices = rebuilt;
+    patch.choices = rebuilt;
     // NCEE v26 选择题答案：把输入的字母归一化后写回 answer_mc（空值 = 清除答案）
     const mcAnsEl = $('#codeModalFields').querySelector('[data-role="answer-mc"]');
     if (mcAnsEl) {
