@@ -148,7 +148,20 @@
   .modal-box textarea.code-option { min-height: 72px; }
   .modal-box label { display: block; margin: 7px 0 3px; font-weight: 600; font-size: 12px; }
   .img-url-row { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
-  .img-url-row input { flex: 1; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .img-url-row input { flex: 1; font-family: ui-monospace, Consolas, monospace; }
+  /* NCEE v35 框选重新识别 */
+  .rr-types{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 8px}
+  .rr-types label{margin:0;font-weight:400;display:inline-flex;align-items:center;gap:3px}
+  .rr-box{position:absolute;border:2px solid #16a34a;background:rgba(22,163,74,.10);cursor:move;box-sizing:border-box}
+  .rr-box.rr-ans{border-color:#2563eb;background:rgba(37,99,235,.10)}
+  .rr-box .rr-tag{position:absolute;top:-18px;left:-2px;font-size:11px;color:#fff;background:#16a34a;padding:1px 6px;border-radius:3px;white-space:nowrap}
+  .rr-box.rr-ans .rr-tag{background:#2563eb}
+  .rr-box .fh{position:absolute;width:12px;height:12px;background:#fff;border:2px solid #16a34a;border-radius:2px}
+  .rr-box.rr-ans .fh{border-color:#2563eb}
+  .rr-box .fh[data-h=nw]{left:-7px;top:-7px;cursor:nwse-resize}
+  .rr-box .fh[data-h=ne]{right:-7px;top:-7px;cursor:nesw-resize}
+  .rr-box .fh[data-h=sw]{left:-7px;bottom:-7px;cursor:nesw-resize}
+  .rr-box .fh[data-h=se]{right:-7px;bottom:-7px;cursor:nwse-resize}
 </style>
 
 <style>
@@ -279,10 +292,40 @@
   </section>
 </main>
 
+<!-- NCEE v35 框选重新识别弹窗 -->
+<div id="rrModal" class="modal hidden" style="z-index:60" onclick="if(event.target===this) closeRerecog()">
+  <div class="modal-box" style="width:min(1080px,96vw)">
+    <div class="row"><b>框选重新识别</b><button class="ghost" style="margin-left:auto" onclick="closeRerecog()">关闭</button></div>
+    <label>① 选择题型（识别与回填均按此题型解析）</label>
+    <div class="rr-types">
+      <label><input type="radio" name="rrType" value="single" checked onchange="rrUpdateType()">单选题</label>
+      <label><input type="radio" name="rrType" value="multiple" onchange="rrUpdateType()">多选题</label>
+      <label><input type="radio" name="rrType" value="blank" onchange="rrUpdateType()">填空题</label>
+      <label><input type="radio" name="rrType" value="solution" onchange="rrUpdateType()">解答题</label>
+    </div>
+    <label id="rrBoxHint">② 在下方整页图上拖动两个框</label>
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">
+      <button class="ghost small" onclick="document.getElementById('rrPageFile').click()">上传整页图</button>
+      <input type="file" id="rrPageFile" accept="image/*" style="display:none" onchange="rrLoadPageFile(this)">
+      <button class="ghost small" onclick="rrAddFigure()" title="在整页图上框选题目图片，回填到编辑代码窗口">给题目框选图片</button>
+      <span id="rrPageState" class="muted" style="font-size:12px"></span>
+    </div>
+    <div id="rrStage" style="position:relative;display:inline-block;max-width:100%;overflow:auto;background:#f1f5f9">
+      <img id="rrImg" style="display:block;max-width:100%">
+      <div id="rrBoxStem" class="rr-box"><span class="rr-tag">框1 题干</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i></div>
+      <div id="rrBoxAns" class="rr-box rr-ans"><span class="rr-tag">框2 答案</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i></div>
+    </div>
+    <div class="row" style="margin-top:10px;gap:8px">
+      <button class="primary" onclick="rrRecognize()">开始识别并回填</button>
+      <span id="rrMsg" style="font-size:13px;color:#c33"></span>
+    </div>
+  </div>
+</div>
+
 <!-- 源码编辑弹窗：题干 + 选项（选择题）/ 答案（自由题）一起显示 -->
 <div id="codeModal" class="modal hidden" onclick="if(event.target===this) closeCodeModal()">
   <div class="modal-box" style="width:min(900px,94vw)">
-    <div class="row"><b id="codeModalTitle">编辑源码</b><button class="ghost" style="margin-left:auto" onclick="closeCodeModal()">关闭</button></div>
+    <div class="row"><b id="codeModalTitle">编辑源码</b><button class="ghost small" style="margin-left:auto" onclick="openRerecogModal()" title="以整页图重新框选题干与答案，按指定题型重新识别">框选重新识别</button><button class="ghost" onclick="closeCodeModal()">关闭</button></div>
     <label id="codeModalHint">支持 $LaTeX$ / $$…$$。修改后点「保存」写回题库。</label>
     <div id="codeModalFields"></div>
     <div class="row" style="margin-top:12px">
@@ -1888,6 +1931,167 @@ function copyShareLink(m, i) {
       log(ok ? '已复制分享链接（无需登录，仅含题目与选项）' : '复制失败，请手动复制');
     }
   })();
+}
+
+// ===== NCEE v35：框选重新识别 =====
+const RR = { m:null, i:null, kind:null, b1:[80,60,920,480], b2:[80,500,920,940] };
+function rrSelType(){ const el=document.querySelector('#rrModal input[name="rrType"]:checked'); return el ? el.value : 'single'; }
+function rrUpdateType(){
+  const t=rrSelType(), hint=$('#rrBoxHint'); if(!hint) return;
+  const label={single:'单选题',multiple:'多选题',blank:'填空题',solution:'解答题'}[t]||'单选题';
+  const stemTag=$('#rrBoxStem .rr-tag'), ansTag=$('#rrBoxAns .rr-tag');
+  if(['single','multiple'].includes(t)){
+    hint.textContent='当前题型：'+label+' → 框1 框选题干+选项（A-D 四个），框2 框选解答+答案';
+    if(stemTag) stemTag.textContent='框1 题干+选项';
+    if(ansTag) ansTag.textContent='框2 答案+解析';
+  }else{
+    hint.textContent='当前题型：'+label+' → 框1 框选题目，框2 框选答案+解题过程';
+    if(stemTag) stemTag.textContent='框1 题目';
+    if(ansTag) ansTag.textContent='框2 答案+过程';
+  }
+}
+function rrFindPageSrc(d, m){
+  if(m==='draft' && d._pageDataUrl) return d._pageDataUrl;
+  for(const f of (d.figures||[])){ if(f.pageUrl) return f.pageUrl; }
+  for(const f of (d.figures||[])){ if(f.cropDataUrl||f.url) return f.cropDataUrl||f.url; }
+  return '';
+}
+function openRerecogModal(){
+  if(!codeCtx){ alert('请先打开编辑代码窗口'); return; }
+  const d=STORE[codeCtx.m][codeCtx.i];
+  RR.m=codeCtx.m; RR.i=codeCtx.i; RR.kind=codeCtx.kind;
+  const t=['single','multiple','blank','solution'].includes(d.examPart)?d.examPart:(isNceeMc(d)?'single':'solution');
+  const radio=document.querySelector('#rrModal input[name="rrType"][value="'+t+'"]');
+  if(radio) radio.checked=true;
+  rrUpdateType();
+  RR.b1=[80,60,920,480]; RR.b2=[80,500,920,940];
+  const src=rrFindPageSrc(d, codeCtx.m);
+  const img=$('#rrImg'); img.crossOrigin='anonymous';
+  img.onload=()=>{ rrDrawBoxes(); $('#rrPageState').textContent='整页图已载入，拖动两个框选择区域'; };
+  img.onerror=()=>{ $('#rrPageState').textContent='整页图加载失败，请点「上传整页图」'; };
+  if(src){ img.src=src; $('#rrPageState').textContent='正在载入整页图…'; }
+  else{ img.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='; $('#rrPageState').textContent='本题未存整页图，请点「上传整页图」'; }
+  $('#rrMsg').textContent='';
+  $('#rrModal').classList.remove('hidden');
+  bindRRDrag();
+}
+function closeRerecog(){ $('#rrModal').classList.add('hidden'); }
+function rrDrawBoxes(){
+  const img=$('#rrImg'); if(!img||!img.naturalWidth) return;
+  const w=img.clientWidth||1,h=img.clientHeight||1;
+  [['#rrBoxStem',RR.b1],['#rrBoxAns',RR.b2]].forEach(([sel,b])=>{
+    const el=$(sel); if(!el) return;
+    el.style.left=(b[0]/1000*w)+'px'; el.style.top=(b[1]/1000*h)+'px';
+    el.style.width=((b[2]-b[0])/1000*w)+'px'; el.style.height=((b[3]-b[1])/1000*h)+'px';
+  });
+}
+function bindRRDrag(){
+  [['#rrBoxStem','b1'],['#rrBoxAns','b2']].forEach(([sel,key])=>{
+    const box=$(sel); if(!box||box.dataset.bound) return;
+    box.dataset.bound='1';
+    let mode=null,sx=0,sy=0,orig=null;
+    box.addEventListener('pointerdown',e=>{
+      const h=e.target.closest('.fh'); mode=h?h.dataset.h:'move';
+      sx=e.clientX; sy=e.clientY; orig=RR[key].slice();
+      try{ box.setPointerCapture(e.pointerId); }catch(_){}
+      e.preventDefault(); e.stopPropagation();
+    });
+    box.addEventListener('pointermove',e=>{
+      if(!mode) return;
+      const img=$('#rrImg'); const w=img.clientWidth||1,h=img.clientHeight||1;
+      const dx=(e.clientX-sx)/w*1000, dy=(e.clientY-sy)/h*1000;
+      let [x1,y1,x2,y2]=orig;
+      if(mode==='move'){ x1+=dx; x2+=dx; y1+=dy; y2+=dy; }
+      else{
+        if(mode.indexOf('w')>=0) x1+=dx;
+        if(mode.indexOf('e')>=0) x2+=dx;
+        if(mode.indexOf('n')>=0) y1+=dy;
+        if(mode.indexOf('s')>=0) y2+=dy;
+      }
+      x1=Math.max(0,Math.min(990,x1)); y1=Math.max(0,Math.min(990,y1));
+      x2=Math.max(x1+10,Math.min(1000,x2)); y2=Math.max(y1+10,Math.min(1000,y2));
+      RR[key]=[x1,y1,x2,y2]; rrDrawBoxes();
+    });
+    const stop=e=>{ mode=null; try{ box.releasePointerCapture(e.pointerId); }catch(_){} };
+    box.addEventListener('pointerup',stop);
+    box.addEventListener('pointercancel',stop);
+  });
+}
+function rrLoadPageFile(input){
+  const file=input.files&&input.files[0]; if(!file) return;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    const img=$('#rrImg'); img.crossOrigin='anonymous';
+    img.onload=()=>{ rrDrawBoxes(); $('#rrPageState').textContent='整页图已载入，拖动两个框选择区域'; };
+    img.src=String(reader.result||'');
+  };
+  reader.readAsDataURL(file);
+  input.value='';
+}
+function rrAddFigure(){
+  const img=$('#rrImg');
+  if(!img.naturalWidth){ alert('请先载入整页图'); return; }
+  if(!codeCtx){ alert('请先打开编辑代码窗口'); return; }
+  const src=img.src;
+  FIG_EDITOR.m=codeCtx.m; FIG_EDITOR.i=codeCtx.i; FIG_EDITOR.j=-1;
+  FIG_EDITOR.kind='figures'; FIG_EDITOR.mode='code';
+  FIG_EDITOR.usingPage=true;
+  FIG_EDITOR.pageDataUrl=/^data:/.test(src)?src:'';
+  FIG_EDITOR.pageUrl=FIG_EDITOR.pageDataUrl?'':src;
+  FIG_EDITOR.initialBbox=[100,100,900,900];
+  FIG_EDITOR.bbox=[100,100,900,900];
+  FIG_EDITOR.callback=(dataUrl,bbox,pageRef)=>{
+    addImageUrlRow('codeImageRows', dataUrl);
+    const row=$('#codeImageRows').lastElementChild;
+    const inp=row&&row.querySelector('input.image-url');
+    if(inp){
+      inp.dataset.original=''; inp.dataset.bbox=JSON.stringify(bbox);
+      if(pageRef){ if(/^data:/.test(String(pageRef))) inp.dataset.pageDataUrl=String(pageRef); else inp.dataset.pageUrl=String(pageRef); }
+    }
+    setStatus('✓ 图片已加入编辑代码窗口，点「保存」写库');
+  };
+  $('#figEditorTitle').textContent='给题目框选图片（框选后回填到编辑代码窗口，再点保存）';
+  const fimg=$('#figEditorImg'); fimg.crossOrigin='anonymous';
+  fimg.onload=()=>drawFigBox();
+  fimg.src=src;
+  $('#figEditorUrl').value='';
+  $('#figEditorMsg').style.color='#15803d';
+  $('#figEditorMsg').textContent='底图=整页图，拖动绿色框选题目图片区域，点「确认框选并保存」。';
+  $('#figEditorModal').classList.remove('hidden');
+  drawFigBox(); bindFigDrag();
+}
+async function rrRecognize(){
+  const img=$('#rrImg');
+  if(!img.naturalWidth){ $('#rrMsg').style.color='#c33'; $('#rrMsg').textContent='请先载入整页图'; return; }
+  if(!codeCtx){ $('#rrMsg').style.color='#c33'; $('#rrMsg').textContent='编辑窗口已关闭'; return; }
+  const msg=$('#rrMsg'); msg.style.color='#b45309'; msg.textContent='正在识别，请稍候…';
+  try{
+    const src=img.src;
+    const stemImage=await cropFigureFromBase64(src, RR.b1);
+    const answerImage=RR.b2 ? await cropFigureFromBase64(src, RR.b2) : '';
+    const questionType=rrSelType();
+    const res=await call('parsePage',{ mode:'reRecognize', stemImage, answerImage, questionType });
+    if(!res || res.stem==null) throw new Error((res&&res.error)||'识别失败，未返回题干');
+    const d=STORE[RR.m][RR.i];
+    const isChoice=['single','multiple'].includes(res.examPart);
+    d.stem=res.stem||'';
+    d.choices=isChoice?(res.choices||[]):[];
+    d.answer_mc=isChoice?(res.answer_mc||null):null;
+    d.answer_text=res.answer_text||'';
+    d.examPart=res.examPart||questionType;
+    d.nceeType=d.examPart;
+    d.type=res.type||(isChoice?'mc':'frq');
+    d.answer_source='ai';
+    // 题型必须单独写库：编辑代码弹窗的「保存」只写 stem/choices/answer/figures，不含 examPart/type
+    if(RR.m==='lib' && d.id){
+      try{
+        await call('updateQuestion',{ id:d.id, patch:{ examPart:d.examPart, type:d.type, answer_text:d.answer_text, answer_source:d.answer_source } });
+      }catch(err){ /* 题型写库失败不阻断回填，用户仍可手动用分类下拉修正 */ }
+    }
+    closeRerecog();
+    openCodeModal(RR.m, RR.i, RR.kind||'stem');
+    setStatus('✓ 已回填识别结果，请核对后点「保存」写库 · '+new Date().toLocaleTimeString('zh-CN'));
+  }catch(e){ msg.style.color='#c33'; msg.textContent='识别失败：'+e.message; }
 }
 
 let codeCtx = null;
