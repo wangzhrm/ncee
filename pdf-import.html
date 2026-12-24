@@ -162,6 +162,15 @@
   .rr-box .fh[data-h=ne]{right:-7px;top:-7px;cursor:nesw-resize}
   .rr-box .fh[data-h=sw]{left:-7px;bottom:-7px;cursor:nesw-resize}
   .rr-box .fh[data-h=se]{right:-7px;bottom:-7px;cursor:nwse-resize}
+  /* NCEE v36：题库筛选栏固定宽度，切章/节/PDF 文件时布局不跳动 */
+  .lib-filter-row { flex-wrap: wrap; }
+  .lib-filter-row select { box-sizing: border-box; flex: 0 0 auto; min-width: 0; text-overflow: ellipsis; }
+  .lib-filter-row button { flex: 0 0 auto; white-space: nowrap; }
+  #libChapter { width: 190px; }
+  #libSection { width: 190px; }
+  #libSource  { width: 140px; }
+  #libFile    { width: 195px; }
+  #libPart    { width: 145px; }
 </style>
 
 <style>
@@ -246,7 +255,7 @@
   <!-- 题库页 -->
   <section id="lib" class="hidden">
     <div class="panel">
-      <div class="row">
+      <div class="row lib-filter-row">
         <select id="libChapter" onchange="fillSectionSelect($('#libSection'), this.value, { all: true }); onLibFilterChange()"></select>
         <select id="libSection" onchange="onLibFilterChange()"></select>
         <select id="libSource" onchange="onLibFilterChange()"><option value="">全部来源</option><option value="unassigned">未指定来源</option></select>
@@ -1196,12 +1205,19 @@ async function loadData(allowRelogin = false) {
 }
 
 // ---------- 下拉框 ----------
+// NCEE v36：宽度固定后长名称会被截断，鼠标悬停显示完整选项文本
+function syncSelectTitle(sel) {
+  if (!sel) return;
+  const o = sel.options[sel.selectedIndex];
+  sel.title = o ? o.text : '';
+}
 function fillChapterSelect(sel, opts = {}) {
   let html = opts.all
     ? '<option value="">全部章</option><option value="unassigned">whole unit（未分配）</option>'
     : '<option value="">请选择章</option>';
   html += outline.map(c => `<option value="${esc(c.id)}">第${c.no}章 ${esc(c.title_zh)}</option>`).join('');
   sel.innerHTML = html;
+  syncSelectTitle(sel);
 }
 
 function fillSectionSelect(sel, chapterId, opts = {}) {
@@ -1209,6 +1225,7 @@ function fillSectionSelect(sel, chapterId, opts = {}) {
   let html = opts.all ? '<option value="">全部节</option>' : '<option value="">请选择节</option>';
   if (ch) html += ch.sections.map(s => `<option value="${esc(s.id)}">${s.no} ${esc(s.title_zh)}</option>`).join('');
   sel.innerHTML = html;
+  syncSelectTitle(sel);
 }
 
 const chapterOpts = sel => outline.map(c =>
@@ -1273,6 +1290,10 @@ function showSectionQuestions() {
 
 // 章变化时刷新节下拉框（导入页）
 $('#chapterSel').addEventListener('change', e => fillSectionSelect($('#sectionSel'), e.target.value));
+['libChapter', 'libSection', 'libSource', 'libFile', 'libPart'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', () => syncSelectTitle(el));
+});
 
 function showTab(t) {
   $('#import').classList.toggle('hidden', t !== 'import');
@@ -2786,6 +2807,7 @@ function fillPdfFileSelect(files) {
   el.innerHTML = '<option value="">全部PDF文件</option><option value="unassigned">无PDF文件</option>' +
     files.map(f => `<option value="${esc(f.id)}">${esc(f.filename)}${f.count ? `（${f.count}题）` : ''}</option>`).join('');
   if (cur && Array.from(el.options).some(o => o.value === cur)) el.value = cur;
+  syncSelectTitle(el);
 }
 
 // 按当前章/节等条件刷新 PDF 下拉；若原选中文件已无匹配题目，则清空并重新查询
