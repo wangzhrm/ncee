@@ -1141,7 +1141,7 @@ async function initShare() {
   }
 }
 function renderShareQuestion(host, q) {
-  const mc = !!(q && (q.examPart === 'single' || q.examPart === 'multiple' || q.type === 'mc'));
+  const mc = !!(q && (q.examPart === 'single' || q.examPart === 'multiple' || ((!q.examPart || q.examPart === 'unassigned') && q.type === 'mc')));
   const figs = Array.isArray(q.figures) ? q.figures.filter(f => f && f.url) : [];
   let html = '<div class="share-card">';
   html += renderWithFigures(q.stem || '', figs, 'share');
@@ -1784,13 +1784,19 @@ async function setDifficulty(i, val) {
 
 // 选择题判定：以高考题型码为准，兼容历史 type='frq' 但 examPart='single' 的旧数据
 function isNceeMc(d) {
-  return !!(d && (d.examPart === 'single' || d.examPart === 'multiple' ||
-    d.nceeType === 'single' || d.nceeType === 'multiple' || d.type === 'mc'));
+  if (!d) return false;
+  // NCEE v37：examPart 是权威题型；旧的 type='mc' / nceeType 残留不再把填空题误判成选择题
+  if (d.examPart === 'single' || d.examPart === 'multiple') return true;
+  if (d.examPart === 'blank' || d.examPart === 'solution') return false;
+  return !!(d.nceeType === 'single' || d.nceeType === 'multiple' || d.type === 'mc');
 }
 
 // 多项选择题判定（以高考题型码为准）
 function isNceeMulti(d) {
-  return !!(d && (d.examPart === 'multiple' || d.nceeType === 'multiple'));
+  if (!d) return false;
+  if (d.examPart === 'multiple') return true;
+  if (d.examPart === 'single' || d.examPart === 'blank' || d.examPart === 'solution') return false;
+  return d.nceeType === 'multiple';
 }
 // 答案字母集合："BC" / "B,C" / "(B)(C)" -> 去重排序后的 "BC"
 function answerLetters(v) {
@@ -2449,6 +2455,11 @@ async function edit(m, i, field, value) {
   const d = STORE[m][i];
   d[field] = value;
   if (field.startsWith('answer')) d.answer_source = 'manual';
+  if (field === 'examPart') {
+    // NCEE v37：题型码与 type / nceeType 必须同步，否则卡片显示与草稿保存仍按旧题型
+    d.type = (value === 'single' || value === 'multiple') ? 'mc' : 'frq';
+    d.nceeType = value;
+  }
   if (field === 'chapterId') {
     d.sectionId = null;
     renderList(m);
