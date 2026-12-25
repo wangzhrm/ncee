@@ -2723,39 +2723,97 @@ function renameDraftKp() {
   $('#kpOrgMsg').textContent = '已重命名 ' + moved + ' 道题';
 }
 
+// ---------- NCEE v38 并发上传小工具 ----------
+function runPool(items, limit, worker) {
+  return new Promise((resolve, reject) => {
+    const total = items.length;
+    if (!total) return resolve([]);
+    let idx = 0, active = 0, done = 0, failed = false;
+    const results = new Array(total);
+    const next = () => {
+      if (failed) return;
+      while (active < limit && idx < total) {
+        const k = idx++;
+        active++;
+        Promise.resolve().then(() => worker(items[k], k)).then(r => {
+          results[k] = r; active--; done++;
+          if (done === total) resolve(results);
+          else next();
+        }).catch(e => { failed = true; reject(e); });
+      }
+    };
+    next();
+  });
+}
+
 // ---------- 保存 ----------
+// NCEE v38：47 题一次性提交时题图 base64（cropDataUrl + url 双份）会超过云函数 6MB 上限。
+// 先把整页图和题图各自去重、逐张上传换成 cloud:// 短引用，再分批 saveQuestions。
 async function saveAll() {
   $('#saveBtn').disabled = true;
   const log = $('#log');
   const say = m => { if (log) log.textContent = m; };
   try {
-    // NCEE v21 保存优化：整页原图 base64 很大，绝不能每题都塞进 payload（会超 6MB）。
-    // 先把所有题的整页图按内容去重，逐张单独上传拿 cloud:// 引用，题目里只带短引用。
-    const pageRefs = new Map();   // dataUrl -> cloud:// 引用
-    const uniquePages = [];
-    for (const d of STORE.draft) {
+    const queue = STORE.draft.slice();
+    if (!queue.length) { alert('没有待保存的题目'); return; }
+
+    const pageRefs = new Map();    // 整页 dataUrl -> cloud://
+    const figureRefs = new Map();  // 题图 dataUrl -> cloud://
+    const uniquePages = [], uniqueFigures = [];
+    for (const d of queue) {
       const p = d._pageDataUrl;
       if (p && /^data:image\//.test(p) && !pageRefs.has(p) && !uniquePages.includes(p)) uniquePages.push(p);
+      for (const arr of [d.figures, d.answerFigures]) {
+        for (const f of (arr || [])) {
+          for (const k of ['cropDataUrl', 'url', 'pageDataUrl', 'dataUrl']) {
+            const v = f[k];
+            if (v && /^data:image\//.test(v) && !figureRefs.has(v) && !uniqueFigures.includes(v)) uniqueFigures.push(v);
+          }
+        }
+      }
     }
-    if (uniquePages.length) say('正在上传整页原图 1/' + uniquePages.length + ' ...');
-    for (let i = 0; i < uniquePages.length; i++) {
-      const p = uniquePages[i];
+    const totalUp = uniquePages.length + uniqueFigures.length;
+    let uploaded = 0;
+    const tick = desc => say(`正在上传图片 ${++uploaded}/${totalUp}（${desc}）...`);
+    if (totalUp) say(`正在上传图片 0/${totalUp} ...`);
+    await runPool(uniquePages, 3, async p => {
+      tick('整页');
       try {
-        say('正在上传整页原图 ' + (i + 1) + '/' + uniquePages.length + ' ...');
         const r = await call('uploadPageImage', { dataUrl: p });
         if (r && r.ok && r.pageUrl) pageRefs.set(p, r.pageUrl);
-      } catch (_) { /* 单张失败则降级：该题不带整页图，不影响题目本身保存 */ }
-    }
+      } catch (_) {}
+    });
+    await runPool(uniqueFigures, 3, async v => {
+      tick('题图');
+      try {
+        const r = await call('uploadFigureImage', { dataUrl: v });
+        if (r && r.ok && (r.url || r.pageUrl)) figureRefs.set(v, r.url || r.pageUrl);
+      } catch (_) {}
+    });
 
-    const cleanFig = f => { const o = {}; for (const k of Object.keys(f || {})) if (!k.startsWith('_')) o[k] = f[k]; return o; };
-    const payload = STORE.draft.map(d => {
+    const cleanFig = f => {
+      const o = {};
+      for (const k of Object.keys(f || {})) {
+        if (k.startsWith('_') || k === 'cropDataUrl' || k === 'dataUrl') continue;
+        o[k] = f[k];
+      }
+      for (const k of ['url', 'pageDataUrl', 'pageUrl']) {
+        const v = o[k];
+        if (v && /^data:image\//.test(v)) {
+          const ref = figureRefs.get(v) || pageRefs.get(v);
+          if (ref) o[k] = ref;
+          else delete o[k];
+        }
+      }
+      return o;
+    };
+    const buildPayload = d => {
       const q = {};
       for (const k of Object.keys(d)) if (!k.startsWith('_')) q[k] = d[k];
       // NCEE v22：旧草稿里被 JSON.parse 吞掉的反斜杠在入库前先还原
       if (q.stem) q.stem = repairLatexControlChars(q.stem);
       if (q.answer_text) q.answer_text = repairLatexControlChars(q.answer_text);
       if (Array.isArray(q.choices)) q.choices = q.choices.map(c => Object.assign({}, c, { text: repairLatexControlChars(c.text) }));
-      // v21：整页图只带云端短引用，不再带 base64
       const pageUrl = d._pageDataUrl ? pageRefs.get(d._pageDataUrl) : null;
       if (pageUrl) q.pageUrl = pageUrl;
       q.figures = (d.figures || []).map(f => {
@@ -2769,18 +2827,32 @@ async function saveAll() {
         return o;
       });
       return q;
-    });
+    };
 
-    say('正在保存 ' + payload.length + ' 道题到题库 ...');
-    const { saved, knowledgePoints } = await call('saveQuestions', { questions: payload });
-    alert(`已保存 ${saved} 题，自动建立 ${knowledgePoints || 0} 个知识点`);
-    STORE.draft = [];
+    const BATCH = 10;
+    let saved = 0, kps = 0;
+    for (let start = 0; start < queue.length; start += BATCH) {
+      const batch = queue.slice(start, start + BATCH);
+      say(`正在保存 ${start + 1}-${start + batch.length} / ${queue.length} 道题到题库 ...`);
+      const payload = batch.map(buildPayload);
+      const r = await call('saveQuestions', { questions: payload });
+      saved += r.saved || payload.length;
+      kps += r.knowledgePoints || 0;
+      // 已成功批次立刻从待审移除，避免中途失败重试时重复入库
+      const doneSet = new Set(batch);
+      STORE.draft = STORE.draft.filter(d => !doneSet.has(d));
+      $('#draftCount').textContent = `待审阅：${STORE.draft.length} 题`;
+      renderList('draft');
+    }
+    alert(`已保存 ${saved} 题，自动建立 ${kps || 0} 个知识点`);
     $('#log').textContent = '';
     renderList('draft');
   } catch (e) {
     alert('保存失败：' + e.message);
-    $('#saveBtn').disabled = false;
+    $('#draftCount').textContent = `待审阅：${STORE.draft.length} 题`;
+    renderList('draft');
   }
+  $('#saveBtn').disabled = STORE.draft.length === 0;
 }
 
 // ---------- 题库 ----------
