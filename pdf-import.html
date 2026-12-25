@@ -1824,11 +1824,6 @@ function cardHtml(m, i) {
       <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'stem')" title="${isNceeMc(d) ? '编辑题干、选项与正确答案' : '编辑题干源码'}">编辑代码</button><!-- NCEE v27 选择题编辑提示 -->
       ${shareBtn}
     </span>`;
-  const ansBtns = `<span class="code-tools">
-      <button class="ghost small" onclick="copyCode('${m}', ${i}, 'answer')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制答案源码'}">复制代码</button>
-      <button class="ghost small" onclick="openCodeModal('${m}', ${i}, 'answer')" title="编辑答案源码">编辑代码</button>
-      ${shareBtn}
-    </span>`;
 
   const multi = isNceeMulti(d);
   const ansSet = new Set(answerLetters(d.answer_mc).split('').filter(Boolean));
@@ -1840,8 +1835,7 @@ function cardHtml(m, i) {
           ${esc(c.label)}. <span>${displayText(c.text)}</span>
         </label>`).join('')}</div>
        ${selfCheck ? `<div class="ans-feedback" id="ansFb-${m}-${i}"></div>` : ''}`
-    : `<div class="row gray-bar answer-zone"><b>答案</b>${ansBtns}</div>
-       <div class="rendered answer answer-zone">${renderWithFigures(d.answer_text, d.answerFigures, `graph-ans-${id}`) || '<span style="color:#99a">（无答案）</span>'}</div>`;
+    : `<div class="rendered answer answer-zone"><!-- NCEE v39：移除答案上方灰色工具栏 -->${renderWithFigures(d.answer_text, d.answerFigures, `graph-ans-${id}`) || '<span style="color:#99a">（无答案）</span>'}</div>`;
 
   // 图片放在题干里：若题干含 [[FIGn]] 占位符则就地替换，否则统一附在题干下方
   const stemHtml = renderWithFigures(d.stem, d.figures, `graph-${id}`);
