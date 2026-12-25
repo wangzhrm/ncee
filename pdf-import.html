@@ -141,6 +141,16 @@
   .kp-pick { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #667; }
   .kp-pick select { max-width: 170px; }
   .kp-add { background: #dcfce7; color: #16a34a; font-weight: 600; }
+  /* NCEE v41：额外知识点标注 */
+  .kp-pick .kp-extra-check { margin: 0 3px 0 0; width: 14px; height: 14px; accent-color: #dc2626; cursor: pointer; vertical-align: middle; }
+  .kp-pick label { cursor: pointer; user-select: none; }
+  .kp-extra-tag { display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 3px; background: #fee2e2; color: #dc2626; font-size: 10px; font-weight: 700; }
+  .kp-tree .kp-item.kp-extra > summary { color: #dc2626; font-weight: 650; }
+  .kp-tree .kp-item.kp-extra > summary:hover { background: #fee2e2; color: #b91c1c; }
+  .kp-extra-only { font-size: 11px; margin-left: 10px; }
+  .kp-extra-only.on { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; font-weight: 600; }
+  .kp-modal-extra { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: #b91c1c; cursor: pointer; user-select: none; }
+  .kp-modal-extra input { accent-color: #dc2626; }
   .modal { position: fixed; inset: 0; background: #0007; display: flex; align-items: center; justify-content: center; z-index: 50; }
   .modal.hidden { display: none; }
   .modal-box { background: #fff; border-radius: 8px; padding: 14px 16px; width: min(760px, 92vw); max-height: 88vh; overflow: auto; }
@@ -370,6 +380,7 @@
         <label>知识点名称（所属节：<span id="kpModalSection">—</span>）</label>
         <input type="text" id="kpModalName" placeholder="例如：极限的ε-δ定义" style="width:100%;box-sizing:border-box"
                oninput="updateKpPreview()" onkeydown="if(event.key==='Enter') saveKpModal()">
+        <label class="kp-modal-extra"><input type="checkbox" id="kpModalExtra"> 标记为额外知识点（需额外给学生讲解，在知识点目录中红色显示）</label>
         <label>知识点内容（Markdown，选填）</label>
         <textarea id="kpModalContent" style="min-height:260px"
                   placeholder="可写标题(#)、粗体(**)、列表(-)、公式($...$)等 Markdown 内容"
@@ -390,7 +401,7 @@
 <!-- 知识点树状目录 -->
 <div id="kpTreeModal" class="modal hidden" onclick="if(event.target===this) closeKpTree()">
   <div class="modal-box" style="width:min(860px,94vw)">
-    <div class="row"><b>知识点目录</b><button class="ghost" style="margin-left:auto" onclick="closeKpTree()">关闭</button></div>
+    <div class="row"><b>知识点目录</b><button class="ghost small kp-extra-only" id="kpExtraOnlyBtn" onclick="toggleKpExtraOnly()" title="只显示标记为额外的知识点">仅显示额外知识点</button><button class="ghost" style="margin-left:auto" onclick="closeKpTree()">关闭</button></div>
     <div id="kpTreeBox" class="kp-tree"><div class="muted">加载中…</div></div>
     <div class="kp-merge-bar"><b>合并知识点</b>
       <span class="muted" style="font-size:12px">勾选左侧多个知识点 → 选择保留的一个 → 合并；题目归属会一并转移</span>
@@ -676,6 +687,8 @@ function localOutline() {
 const STORE = { draft: [], lib: [] };
 // 知识点缓存：sectionId -> [{id, name, content}]，由 loadKnowledgePoints 填充
 let KP_CACHE = {};
+// NCEE v41：知识点目录「仅显示额外知识点」开关
+let KP_EXTRA_ONLY = false;
 // 资料来源缓存：[{id, name}]，由 loadSources 填充
 let SOURCES = [];
 // 分类展示模式：false=只读文本，true=下拉菜单可编辑
@@ -1756,8 +1769,10 @@ function classViewHtml(d, m) {
   ];
   if (d.fileName) tags.push(['PDF文件', d.fileName]);
   tags.push(['知识点', (m === 'lib' ? kpName : (d.knowledgePointName || '')) || '未分类']);
+  const kpExtra = m === 'lib' && d.knowledgePoint && d.knowledgePoint.isExtra;
   return `<div class="row gray-bar class-view">` +
     tags.map(([k, v]) => `<span class="tag"><b>${esc(k)}：</b>${esc(v || '未分类')}</span>`).join('') +
+    (kpExtra ? `<span class="tag"><b>额外知识点：</b><span class="kp-extra-tag">需额外讲解</span></span>` : '') +
     `</div>`;
 }
 
@@ -1862,7 +1877,7 @@ function cardHtml(m, i) {
         <option value="">未分配节</option>${sectionOpts(d.chapterId, d.sectionId)}
       </select>
       <select onchange="onSourceChange('${m}', ${i}, this.value)">${sourceOptionsHtml(d.sourceId)}</select>
-      ${m === 'lib' ? `<span class="kp-pick">知识点
+      ${m === 'lib' ? `<span class="kp-pick"><label title="勾选后把该题所属知识点标记为「额外知识点」（需额外给学生讲解，在知识点目录中红色显示）"><input type="checkbox" class="kp-extra-check" ${d.knowledgePoint && d.knowledgePoint.isExtra ? 'checked' : ''} onchange="toggleKpExtra(${i}, this.checked)">知识点</label>
         <select onchange="onKpChange(${i}, this.value)">${kpOptionsHtml(d)}</select>
         ${d.knowledgePoint && d.knowledgePoint.id ? `<button class="ghost small kp-edit-btn" title="编辑该知识点" onclick="event.stopPropagation();openKpEditById('${esc(d.knowledgePoint.id)}')">✎</button>` : ''}
       </span>` : ''}
@@ -2969,7 +2984,7 @@ async function loadKnowledgePoints() {
     KP_CACHE = {};
     (points || []).forEach(p => {
       (KP_CACHE[p.sectionId] = KP_CACHE[p.sectionId] || []).push({
-        id: p.id, name: p.name, content: p.content || '',
+        id: p.id, name: p.name, content: p.content || '', isExtra: !!p.isExtra,
       });
     });
   } catch (e) {
@@ -3082,7 +3097,7 @@ function kpOptionsHtml(d) {
   const sid = kpSectionOf(d);
   const pts = (sid && KP_CACHE[sid]) || [];
   let html = `<option value="" ${cur ? '' : 'selected'}>无知识点</option>`;
-  html += pts.map(p => `<option value="${esc(p.id)}" ${cur === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  html += pts.map(p => `<option value="${esc(p.id)}" ${cur === p.id ? 'selected' : ''}>${esc(p.name)}${p.isExtra ? '【额外】' : ''}</option>`).join('');
   html += `<option value="__add__" class="kp-add">＋ 添加新知识点</option>`;
   return html;
 }
@@ -3094,12 +3109,33 @@ async function onKpChange(i, value) {
   const kpId = value || null;
   try {
     await call('updateQuestion', { id: d.id, patch: { knowledgePointId: kpId } });
-    d.knowledgePoint = kpId
-      ? { id: kpId, name: (Object.values(KP_CACHE).flat().find(p => p.id === kpId) || {}).name || '' }
-      : null;
+    const kp = (Object.values(KP_CACHE).flat().find(p => p.id === kpId) || {});
+    d.knowledgePoint = kpId ? { id: kpId, name: kp.name || '', isExtra: !!kp.isExtra } : null;
     renderList('lib');
   } catch (e) {
     alert('分配知识点失败：' + e.message);
+    renderList('lib');
+  }
+}
+
+// NCEE v41：勾选「额外知识点」，标记该题所属知识点（在知识点目录中红色显示）
+async function toggleKpExtra(i, checked) {
+  const d = STORE.lib[i];
+  if (!d) return;
+  const kp = d.knowledgePoint;
+  if (!kp || !kp.id) {
+    alert('请先为该题选择知识点，再勾选「额外知识点」');
+    renderList('lib');
+    return;
+  }
+  try {
+    await call('knowledgePoints', { action: 'update', id: kp.id, isExtra: checked });
+    kp.isExtra = checked;
+    Object.values(KP_CACHE).flat().forEach(p => { if (p.id === kp.id) p.isExtra = checked; });
+    if (!$('#kpTreeModal').classList.contains('hidden')) renderKpTree();
+    renderList('lib');
+  } catch (e) {
+    alert('标注额外知识点失败：' + e.message);
     renderList('lib');
   }
 }
@@ -3130,6 +3166,7 @@ function openKpModal(i) {
   $('#kpModalSection').textContent = kpSectionLabel(sid);
   $('#kpModalName').value = '';
   $('#kpModalContent').value = '';
+  $('#kpModalExtra').checked = false;
   $('#kpModalMsg').textContent = '';
   $('#kpModal').classList.remove('hidden');
   updateKpPreview();
@@ -3150,6 +3187,7 @@ function openKpEditById(id) {
   $('#kpModalSection').textContent = kpSectionLabel(found.sectionId);
   $('#kpModalName').value = found.name || '';
   $('#kpModalContent').value = found.content || '';
+  $('#kpModalExtra').checked = !!found.isExtra;
   $('#kpModalMsg').textContent = '';
   $('#kpModal').classList.remove('hidden');
   updateKpPreview();
@@ -3163,10 +3201,11 @@ async function saveKpModal() {
   if (!name) { $('#kpModalMsg').textContent = '请输入知识点名称'; return; }
   const content = $('#kpModalContent').value;
   const id = $('#kpModalId').value;
+  const isExtra = $('#kpModalExtra').checked;
   $('#kpModalMsg').textContent = '';
   try {
     if (id) {
-      await call('knowledgePoints', { action: 'update', id, name, content });
+      await call('knowledgePoints', { action: 'update', id, name, content, isExtra });
       await loadKnowledgePoints();
       closeKpModal();
       if (!$('#kpTreeModal').classList.contains('hidden')) renderKpTree();
@@ -3174,7 +3213,7 @@ async function saveKpModal() {
       return;
     }
     const { point, existed } = await call('knowledgePoints', {
-      action: 'add', sectionId: kpCtx.sectionId, name, content,
+      action: 'add', sectionId: kpCtx.sectionId, name, content, isExtra,
     });
     // 重新拉取全部知识点：新知识点会自动出现在同一节其它题目的下拉菜单中
     await loadKnowledgePoints();
@@ -3182,7 +3221,7 @@ async function saveKpModal() {
     closeKpModal();
     // 把新知识点分配给当前题
     await call('updateQuestion', { id: STORE.lib[idx].id, patch: { knowledgePointId: point.id, sectionId: STORE.lib[idx].sectionId || sid } });
-    STORE.lib[idx].knowledgePoint = { id: point.id, name: point.name };
+    STORE.lib[idx].knowledgePoint = { id: point.id, name: point.name, isExtra: !!point.isExtra };
     if (!STORE.lib[idx].sectionId) STORE.lib[idx].sectionId = sid;
     renderList('lib');
     if (existed) alert('同名知识点已存在，已直接分配给本题；原有内容未覆盖。');
@@ -3208,18 +3247,36 @@ async function openKpTree() {
 }
 function closeKpTree() { $('#kpTreeModal').classList.add('hidden'); }
 
+function toggleKpExtraOnly() {
+  KP_EXTRA_ONLY = !KP_EXTRA_ONLY;
+  renderKpTree();
+}
+
 function renderKpTree() {
   const box = $('#kpTreeBox');
-  const total = Object.values(KP_CACHE).reduce((n, arr) => n + arr.length, 0);
+  const btn = $('#kpExtraOnlyBtn');
+  if (btn) {
+    btn.classList.toggle('on', KP_EXTRA_ONLY);
+    btn.textContent = KP_EXTRA_ONLY ? '显示全部知识点' : '仅显示额外知识点';
+  }
+  const allKps = Object.values(KP_CACHE).flat();
+  const total = allKps.length;
+  const extraCount = allKps.filter(p => p.isExtra).length;
   if (!total) { box.innerHTML = '<div class="muted">还没有添加任何知识点。</div>'; return; }
+  if (KP_EXTRA_ONLY && !extraCount) {
+    box.innerHTML = '<div class="muted">还没有「额外知识点」。可在题库「修改分类」中勾选「知识点」前的复选框进行标注。</div>';
+    const sel0 = $('#kpMergeTarget');
+    if (sel0) sel0.innerHTML = allKps.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    return;
+  }
   let html = '';
   outline.forEach(c => {
     const sections = (c.sections || []).map(s => {
-      const pts = KP_CACHE[s.id] || [];
+      const pts = (KP_CACHE[s.id] || []).filter(p => !KP_EXTRA_ONLY || p.isExtra);
       if (!pts.length) return '';
       const items = pts.map(p => {
         const body = renderKpMarkdown(p.content) || '<span style="color:#99a">（暂无内容）</span>';
-        return `<details class="kp-item"><summary><input type="checkbox" class="kp-merge-check" value="${esc(p.id)}" onclick="event.stopPropagation()" style="margin-right:6px">${esc(p.name)}<button class="ghost small kp-edit-btn" title="编辑该知识点" onclick="event.preventDefault();event.stopPropagation();openKpEditById('${esc(p.id)}')">✎</button></summary>
+        return `<details class="kp-item${p.isExtra ? ' kp-extra' : ''}"><summary><input type="checkbox" class="kp-merge-check" value="${esc(p.id)}" onclick="event.stopPropagation()" style="margin-right:6px">${esc(p.name)}${p.isExtra ? '<span class="kp-extra-tag">额外</span>' : ''}<button class="ghost small kp-edit-btn" title="编辑该知识点" onclick="event.preventDefault();event.stopPropagation();openKpEditById('${esc(p.id)}')">✎</button></summary>
           <div class="kp-content rendered">${body}</div></details>`;
       }).join('');
       return `<details class="kp-sec"><summary>${esc(s.no)} ${esc(s.title_zh)} <span class="cnt">${pts.length} 个知识点</span></summary>${items}</details>`;
@@ -3229,9 +3286,8 @@ function renderKpTree() {
     html += `<details class="kp-ch"><summary>第${c.no}章 ${esc(c.title_zh)} <span class="cnt">${count} 个知识点</span></summary>${sections}</details>`;
   });
   box.innerHTML = html || '<div class="muted">还没有添加任何知识点。</div>';
-  const all = Object.values(KP_CACHE).flat();
   const sel = $('#kpMergeTarget');
-  if (sel) sel.innerHTML = all.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  if (sel) sel.innerHTML = allKps.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
   renderMath(box);
 }
 
