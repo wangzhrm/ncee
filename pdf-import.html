@@ -1699,8 +1699,10 @@ async function assembleDraft(pageResults, meta, file, pages) {
 function numberCmp(va, vb) {
   const sa = String(va ?? '').trim(), sb = String(vb ?? '').trim();
   const rank = s => (/^变式/.test(s) ? 1 : (/^例/.test(s) || /^\d/.test(s) ? 0 : 2));
-  const num = s => { const m = s.match(/\d+/); return m ? parseInt(m[0], 10) : 0; };
-  return rank(sa) - rank(sb) || num(sa) - num(sb) || sa.localeCompare(sb, 'zh-CN', { numeric: true });
+  const num = s => { const m = s.match(/\d+/); return m ? parseInt(m[0], 10) : Number.MAX_SAFE_INTEGER; };
+  // v42：数字优先于「例/变式」前缀，符合教材例1→变式1→例2→变式2 的排版顺序
+  return num(sa) - num(sb) || rank(sa) - rank(sb) ||
+    sa.localeCompare(sb, 'zh-CN', { numeric: true });
 }
 function renderList(m) {
   const list = STORE[m];
@@ -1731,13 +1733,11 @@ function renderList(m) {
       String(a.id).localeCompare(String(b.id)));
   }
   if (m === 'draft') {
-    list.sort((a, b) => a.page - b.page);
-    // 按 PDF 文件分组编号，供「第 N 题」显示；云端题库用 listQuestions 返回的 importIndex
-    const numOf = v => { const n = parseInt(String(v ?? ''), 10); return Number.isFinite(n) ? n : 0; };
+    // v42：识别阶段已按 PDF 阅读顺序输出（页序 + 单列/双列/混合版式），
+    // 此处严格保持识别顺序，不再按题号二次重排。
     const byFile = {};
     list.forEach(d => { const k = d.fileName || ''; (byFile[k] = byFile[k] || []).push(d); });
     Object.values(byFile).forEach(g => {
-      g.sort((a, b) => (a.page || 0) - (b.page || 0) || numOf(a.number) - numOf(b.number));
       g.forEach((d, j) => { d._ordinal = j + 1; });
     });
     $('#draftCount').textContent = `待审阅：${list.length} 题`;
