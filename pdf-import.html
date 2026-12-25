@@ -292,16 +292,16 @@
     <div class="panel">
       <div class="row">
         <b>章节管理</b>
-        <span class="muted small">新增 / 改名 / 调整顺序 / 删除章和节；保存后立即同步导入、题库与分析页。</span>
+        <span class="muted small">新增 / 改名 / 调整顺序 / 删除章和节；已有章 / 节改动即时自动保存，立即同步导入、题库与分析页。</span>
       </div>
       <div class="row" style="margin-bottom:8px">
-        <input type="number" id="omChapterNo" min="1" step="1" placeholder="章序号，如 10" style="width:140px">
-        <input type="text" id="omChapterZh" placeholder="章中文名称，如 导数应用" style="flex:1">
-        <input type="text" id="omChapterEn" placeholder="章英文名称（选填）" style="flex:1">
+        <input type="number" id="omChapterNo" min="1" step="1" placeholder="章序号，如 10" style="width:140px" onkeydown="if(event.key==='Enter')omAddChapter()">
+        <input type="text" id="omChapterZh" placeholder="章中文名称，如 导数应用" style="flex:1" onkeydown="if(event.key==='Enter')omAddChapter()">
+        <input type="text" id="omChapterEn" placeholder="章英文名称（选填）" style="flex:1" onkeydown="if(event.key==='Enter')omAddChapter()">
         <button class="primary" onclick="omAddChapter()">新增章</button>
-        <button class="primary" onclick="omSaveAll()" title="一次性提交本页所有已修改的章/节，无需逐行保存">保存全部修改</button>
+        <button class="primary" onclick="omSaveAll()" title="立即提交本页所有改动；平时输入已自动保存，此按钮可用于失败重试">保存全部修改</button>
       </div>
-      <div id="omMsg" style="font-size:13px;color:#c53030;min-height:18px"></div>
+      <div class="row" style="gap:10px;min-height:18px"><span id="omMsg" style="font-size:13px;color:#c53030"></span><span id="omAutoStatus" class="muted small" style="margin-left:auto"></span></div>
       <div id="outlineMgrList"></div>
       <p class="muted small" style="margin-top:10px">
         删除章 / 节前，必须先把其下题目移到其它章 / 节或直接删除；该章 / 节下的知识点会一并删除。
@@ -3446,9 +3446,9 @@ function omRender() {
         </div>
         ${secHtml}
         <div class="row" style="border-top:1px solid var(--line);padding-top:8px;flex-wrap:wrap">
-          <input type="text" id="omSecNo-${esc(cid)}" placeholder="节号，如 ${esc(cNo)}.1" style="width:140px">
-          <input type="text" id="omSecZh-${esc(cid)}" placeholder="节中文名称" style="flex:1;min-width:150px">
-          <input type="text" id="omSecEn-${esc(cid)}" placeholder="节英文名称（选填）" style="flex:1;min-width:120px">
+          <input type="text" id="omSecNo-${esc(cid)}" placeholder="节号，如 ${esc(cNo)}.1" style="width:140px" onkeydown="if(event.key==='Enter')omAddSection('${esc(cid)}')">
+          <input type="text" id="omSecZh-${esc(cid)}" placeholder="节中文名称" style="flex:1;min-width:150px" onkeydown="if(event.key==='Enter')omAddSection('${esc(cid)}')">
+          <input type="text" id="omSecEn-${esc(cid)}" placeholder="节英文名称（选填）" style="flex:1;min-width:120px" onkeydown="if(event.key==='Enter')omAddSection('${esc(cid)}')">
           <button class="small" onclick="omAddSection('${esc(cid)}')">新增节</button>
         </div>
       </details>`;
@@ -3574,6 +3574,146 @@ async function omSaveAll() {
     await omRefresh();
   } catch (e) { omMsg(e.message || String(e)); }
 }
+
+// ===== NCEE v43：章节管理「输入 / 修改即自动保存」 =====
+const OM_AUTOSAVE_DELAY = 600;
+let OM_AUTOSAVE_TIMERS = {};
+let OM_AUTOSAVE_QUEUE = Promise.resolve();
+
+function omAutoStatus(text, ok) {
+  const el = $('#omAutoStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.style.color = ok === false ? '#c53030' : (ok === true ? '#15803d' : '#64748b');
+}
+function omFindChapter(id) {
+  return outline.find(c => String(c.id) === String(id));
+}
+function omFindSection(id) {
+  for (const c of outline) {
+    const sec = (c.sections || []).find(x => String(x.id) === String(id));
+    if (sec) return { sec, chapter: c };
+  }
+  return null;
+}
+function omEntityValues(kind, id) {
+  const attr = kind === 'ch' ? 'data-om-ch' : 'data-om-sec';
+  const val = key => { const el = omInput(attr, key, id); return el ? el.value.trim() : ''; };
+  const v = { no: val('no'), titleZh: val('titleZh'), titleEn: val('titleEn') };
+  if (kind === 'sec') {
+    const sel = omInput('data-om-sec', 'chapterId', id);
+    v.chapterId = sel ? sel.value : '';
+  }
+  return v;
+}
+function omEntityChanged(kind, id, v) {
+  if (kind === 'ch') {
+    const c = omFindChapter(id);
+    if (!c) return false;
+    return v.no !== String(c.no) || v.titleZh !== String(c.title_zh || '') || v.titleEn !== String(c.title_en || '');
+  }
+  const f = omFindSection(id);
+  if (!f) return false;
+  return v.no !== String(f.sec.no || '') || v.titleZh !== String(f.sec.title_zh || '') ||
+    v.titleEn !== String(f.sec.title_en || '') || String(v.chapterId) !== String(f.sec.chapter_id || f.chapter.id);
+}
+function omEntityValid(kind, v) {
+  if (!v.titleZh) return kind === 'ch' ? '章中文名称不能为空' : '节中文名称不能为空';
+  if (kind === 'ch' && !/^[1-9]\d*$/.test(v.no)) return '章序号必须是正整数';
+  return '';
+}
+function omSyncSummary(cid) {
+  const d = document.querySelector('details.kp-ch[data-om-ch-id="' + CSS.escape(String(cid)) + '"]');
+  if (!d) return;
+  const sum = d.querySelector('summary');
+  if (!sum) return;
+  const c = omFindChapter(cid);
+  const v = omEntityValues('ch', cid);
+  sum.innerHTML = '第' + esc(v.no || (c ? c.no : '')) + '章 ' + esc(v.titleZh || (c ? c.title_zh : '')) +
+    ' <span class="cnt">' + ((c && c.sections || []).length) + ' 节</span>';
+}
+function omApplyEntityToMemory(kind, id, v, res) {
+  if (kind === 'ch') {
+    const c = omFindChapter(id);
+    if (c) {
+      c.no = Number(v.no); c.title_zh = v.titleZh; c.title_en = v.titleEn;
+      if (res && res.chapter) Object.assign(c, res.chapter);
+    }
+    ['no', 'titleZh', 'titleEn'].forEach(k => delete OM_DRAFT['data-om-ch|' + k + '|' + String(id)]);
+  } else {
+    const f = omFindSection(id);
+    if (f) {
+      f.sec.no = v.no; f.sec.title_zh = v.titleZh; f.sec.title_en = v.titleEn;
+      const moved = String(v.chapterId) !== String(f.sec.chapter_id || f.chapter.id);
+      f.sec.chapter_id = v.chapterId;
+      if (res && res.section) Object.assign(f.sec, res.section);
+      // 跨章移动后不重渲染，避免打断当前输入；切换章/节或刷新后筛选即按新归属显示
+      if (moved && res && res.movedChapter) omMsg('节已移动到新章，题目归属已同步', true);
+    }
+    ['no', 'titleZh', 'titleEn', 'chapterId'].forEach(k => delete OM_DRAFT['data-om-sec|' + k + '|' + String(id)]);
+  }
+}
+function omQueueAutoSave(kind, id) {
+  const key = (kind === 'ch' ? 'ch|' : 'sec|') + String(id);
+  clearTimeout(OM_AUTOSAVE_TIMERS[key]);
+  OM_AUTOSAVE_TIMERS[key] = setTimeout(function () {
+    delete OM_AUTOSAVE_TIMERS[key];
+    const v = omEntityValues(kind, id);
+    if (!omEntityChanged(kind, id, v)) { omAutoStatus('已自动保存', true); return; }
+    const err = omEntityValid(kind, v);
+    if (err) { omAutoStatus('待补全：' + err + '（可继续输入）', false); return; }
+    omAutoStatus('正在自动保存…');
+    OM_AUTOSAVE_QUEUE = OM_AUTOSAVE_QUEUE.then(async function () {
+      // 队列执行时再读取最新值，确保连续输入只提交最终值
+      const latest = omEntityValues(kind, id);
+      if (!omEntityChanged(kind, id, latest)) return;
+      const valid = omEntityValid(kind, latest);
+      if (valid) { omAutoStatus('待补全：' + valid + '（可继续输入）', false); return; }
+      try {
+        const res = kind === 'ch'
+          ? await omCall('chapterUpdate', { id, no: latest.no, titleZh: latest.titleZh, titleEn: latest.titleEn })
+          : await omCall('sectionUpdate', {
+              sectionId: String(id), no: latest.no, titleZh: latest.titleZh,
+              titleEn: latest.titleEn, chapterId: latest.chapterId,
+            });
+        omApplyEntityToMemory(kind, id, latest, res);
+        if (kind === 'ch') omSyncSummary(id);
+        const t = new Date();
+        omAutoStatus('已自动保存 ' + [t.getHours(), t.getMinutes(), t.getSeconds()]
+          .map(n => String(n).padStart(2, '0')).join(':'), true);
+      } catch (e) {
+        omAutoStatus('自动保存失败：' + (e.message || String(e)) + '（可点「保存全部修改」重试）', false);
+      }
+    }).catch(function () {});
+  }, OM_AUTOSAVE_DELAY);
+}
+function omBindAutoSave() {
+  const box = $('#outlineMgrList');
+  if (!box || box.dataset.omAuto === '1') return;
+  box.dataset.omAuto = '1';
+  box.addEventListener('input', function (e) {
+    const t = e.target;
+    if (!t || t.tagName !== 'INPUT') return;
+    const attr = t.hasAttribute('data-om-ch') ? 'data-om-ch'
+      : (t.hasAttribute('data-om-sec') ? 'data-om-sec' : '');
+    const id = t.getAttribute('data-om-id');
+    if (!attr || !id) return;
+    const key = t.getAttribute(attr);
+    OM_DRAFT[attr + '|' + key + '|' + String(id)] = t.value;
+    const kind = attr === 'data-om-ch' ? 'ch' : 'sec';
+    if (kind === 'ch') omSyncSummary(id);
+    omQueueAutoSave(kind, id);
+  });
+  box.addEventListener('change', function (e) {
+    const t = e.target;
+    if (!t || t.tagName !== 'SELECT' || !t.hasAttribute('data-om-sec')) return;
+    const id = t.getAttribute('data-om-id');
+    if (!id) return;
+    OM_DRAFT['data-om-sec|chapterId|' + String(id)] = t.value;
+    omQueueAutoSave('sec', id);
+  });
+}
+omBindAutoSave();
 
 adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
 </script>
