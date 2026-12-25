@@ -1723,11 +1723,15 @@ function renderList(m) {
       const k = (ch.sections || []).findIndex(x => String(x.id) === String(sectionId));
       return k >= 0 ? k : BIG;
     };
+    // v44：节内按入库时间（= PDF 阅读顺序）升序为主排序；importIndex 仅作显示题号与兜底，
+    // 避免同一节含多个 PDF 或历史多批次文件时按文件内序号交错排列。
+    const ts = v => { const t = Date.parse(v || ''); return Number.isFinite(t) ? t : BIG; };
     list.sort((a, b) =>
       chapterOrder(a.chapterId) - chapterOrder(b.chapterId) ||
       sectionOrder(a.chapterId, a.sectionId) - sectionOrder(b.chapterId, b.sectionId) ||
-      ((Number(a.importIndex) || BIG) - (Number(b.importIndex) || BIG)) ||
+      ts(a.createdAt) - ts(b.createdAt) ||
       ((Number(a.page) || BIG) - (Number(b.page) || BIG)) ||
+      ((Number(a.importIndex) || BIG) - (Number(b.importIndex) || BIG)) ||
       numberCmp(a.number, b.number) ||
       natCmp(a.fileName, b.fileName) ||
       String(a.id).localeCompare(String(b.id)));
