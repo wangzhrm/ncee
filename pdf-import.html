@@ -882,20 +882,22 @@ function wrapBareLatex(text) {
   return s;
 }
 
-// NCEE v22 反斜杠修复：AI 返回的 \frac / \text / \begin 等命令在 JSON 里
-// 只写了一个反斜杠时会被 JSON.parse 当成 \f / \t / \b 转义，落库后变成控制字符。
-// 这里按已知命令白名单把控制字符还原成 "\命令首字母"，避免误伤正常换行。
+// NCEE v40：还原被 JSON.parse 吞掉的 LaTeX 反斜杠（\f/\t/\b/\n/\r → 控制字符）
 function repairLatexControlChars(text) {
   if (!text) return '';
+  // JSON.parse 把 \f/\b/\t/\n/\r 吞成控制字符，只留下命令首字母之后的剩余字母：
+  // \frac -> 0x0C + "rac"、\begin -> 0x08 + "egin"、\text -> 0x09 + "ext" ...
+  // 因此前瞻必须匹配"剩余字母"，而不是完整命令名（修正 v22 原正则）。
   let s = String(text);
-  s = s.replace(/\x08(?=(?:begin|boxed|binom|because|bot|bar|bmatrix))/g, '\\b');
-  s = s.replace(/\x0c(?=(?:dfrac|frac|forall|flat|fill|fbox))/g, '\\f');
-  s = s.replace(/\x09(?=(?:text|textbf|textit|times|to|triangle|theta|top|tan|tag))/g, '\\t');
-  s = s.replace(/\x0a(?=(?:ne|neq|neg|ni|nmid|notin|nrightarrow|nLeftarrow))/g, '\\n');
-  s = s.replace(/\x0d(?=(?:right|rho|rangle|rceil|rfloor))/g, '\\r');
-  // 兜底：孤立的 rac{ 基本都是 \frac{ 被吞掉 \f 后剩下的
-  s = s.replace(/(?<![A-Za-z\\])rac(?=\{)/g, '\\frac');
-  return s;
+  // 0x0A 也是正常换行，只在数学定界符内部还原 \ne / \neg 等
+  s = s.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$]*?\$)/g,
+    m => m.replace(/\x0a(?=(?:eq|eg|mid|otin|rightarrow|Leftarrow|e\b))/g, '\\n'));
+  return s
+    .replace(/\x08(?=(?:egin|oxed|inom|ecause|ot\b|ar\b|matrix))/g, '\\b')
+    .replace(/\x0c(?=(?:rac|orall|lat\b|ill\b|box))/g, '\\f')
+    .replace(/\x09(?=(?:ext|imes|o\b|riangle|heta|op\b|an\b|ag\b))/g, '\\t')
+    .replace(/\x0d(?=(?:ight|ho\b|angle|ceil))/g, '\\r')
+    .replace(/(?<![A-Za-z\\])rac(?=\{)/g, '\\frac');
 }
 
 // Markdown 表格转 HTML 表格
@@ -2125,7 +2127,7 @@ function openCodeModal(m, i, kind) {
   $('#codeModalHint').textContent = isNceeMc(d)
     ? '支持 $LaTeX$ / $$…$$；可点「+ 添加选项」补全选项、点「删除」移除多余选项；下方「正确答案字母」可改答案（单选填 A，多选填 ACD）。修改后点「保存」写回数据库。'
     : '支持 $LaTeX$ / $$…$$；修改后点「保存」，题库中的改动会直接写回数据库。';
-  const fields = [`<label for="codeStem">题干源码</label><textarea id="codeStem" class="code-field" data-role="stem" spellcheck="false">${esc(d.stem || '')}</textarea>`];
+  const fields = [`<label for="codeStem">题干源码</label><textarea id="codeStem" class="code-field" data-role="stem" spellcheck="false">${esc(repairLatexControlChars(d.stem || ''))}</textarea>`];
   // 题干图片紧跟题干；选择题再列选项，自由题再列答案与解答图片
   fields.push(imageBlockHtml('codeImageRows', '题目图片 URL（一图一框；留空即删除该图片）'));
   if (isNceeMc(d)) {
@@ -2136,12 +2138,12 @@ function openCodeModal(m, i, kind) {
     fields.push(`<label for="codeMcAnswer">正确答案字母（单选填 A/B/C/D，多选可填 ACD）</label>` +
       `<input id="codeMcAnswer" type="text" data-role="answer-mc" value="${esc(answerLetters(d.answer_mc))}" placeholder="例如：AC" autocomplete="off" style="width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace">`);
   } else {
-    fields.push(`<label for="codeAnswer">答案源码</label><textarea id="codeAnswer" class="code-field" data-role="answer" spellcheck="false">${esc(d.answer_text || '')}</textarea>`);
+    fields.push(`<label for="codeAnswer">答案源码</label><textarea id="codeAnswer" class="code-field" data-role="answer" spellcheck="false">${esc(repairLatexControlChars(d.answer_text || ''))}</textarea>`);
     fields.push(imageBlockHtml('codeAnsImageRows', '解答图片 URL（一图一框；留空即删除该图片）'));
   }
   $('#codeModalFields').innerHTML = fields.join('');
   if (isNceeMc(d)) {
-    (d.choices || []).forEach((c, j) => addChoiceRow(c.label || String.fromCharCode(65 + j), c.text || '', j));
+    (d.choices || []).forEach((c, j) => addChoiceRow(c.label || String.fromCharCode(65 + j), repairLatexControlChars(c.text || ''), j));
     if (!(d.choices || []).length) addChoiceRow('A', '', -1);
   }
   fillImageRows('codeImageRows', d.figures);

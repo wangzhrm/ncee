@@ -591,6 +591,24 @@ function wrapBareLatex(text) {
   return s;
 }
 
+// NCEE v40：还原被 JSON.parse 吞掉的 LaTeX 反斜杠（\f/\t/\b/\n/\r → 控制字符）
+function repairLatexControlChars(text) {
+  if (!text) return '';
+  // JSON.parse 把 \f/\b/\t/\n/\r 吞成控制字符，只留下命令首字母之后的剩余字母：
+  // \frac -> 0x0C + "rac"、\begin -> 0x08 + "egin"、\text -> 0x09 + "ext" ...
+  // 因此前瞻必须匹配"剩余字母"，而不是完整命令名（修正 v22 原正则）。
+  let s = String(text);
+  // 0x0A 也是正常换行，只在数学定界符内部还原 \ne / \neg 等
+  s = s.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$]*?\$)/g,
+    m => m.replace(/\x0a(?=(?:eq|eg|mid|otin|rightarrow|Leftarrow|e\b))/g, '\\n'));
+  return s
+    .replace(/\x08(?=(?:egin|oxed|inom|ecause|ot\b|ar\b|matrix))/g, '\\b')
+    .replace(/\x0c(?=(?:rac|orall|lat\b|ill\b|box))/g, '\\f')
+    .replace(/\x09(?=(?:ext|imes|o\b|riangle|heta|op\b|an\b|ag\b))/g, '\\t')
+    .replace(/\x0d(?=(?:ight|ho\b|angle|ceil))/g, '\\r')
+    .replace(/(?<![A-Za-z\\])rac(?=\{)/g, '\\frac');
+}
+
 // Markdown 表格转 HTML 表格
 function markdownTablesToHtml(text) {
   if (!text) return '';
@@ -622,7 +640,7 @@ function markdownTablesToHtml(text) {
 // 题干/答案/选项的统一显示文本：先转表格，再包裸 LaTeX（与 pdf-import.html 完全一致）
 function displayText(text) {
   if (!text) return '';
-  let s = markdownTablesToHtml(text);
+  let s = markdownTablesToHtml(repairLatexControlChars(text));
   // 压缩 Markdown 段落留下的空行：pre-wrap 下每个 \n\n 都会撑出一整行空白
   s = s.replace(/\n{2,}/g, '\n');
   return wrapBareLatex(s);
