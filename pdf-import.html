@@ -181,6 +181,26 @@
   #libSource  { width: 140px; }
   #libFile    { width: 195px; }
   #libPart    { width: 145px; }
+  /* NCEE v46：按页浏览 + 多次框选 */
+  .rr-mode-btn.active{background:#16a34a;color:#fff;border-color:#16a34a}
+  .rr-mode-btn[data-mode="answer"].active{background:#2563eb;border-color:#2563eb}
+  .rr-mode-btn[data-mode="figure"].active{background:#d97706;border-color:#d97706}
+  .rr-box.rr-mode-answer{border-color:#2563eb;background:rgba(37,99,235,.10)}
+  .rr-box.rr-mode-answer .rr-tag{background:#2563eb}
+  .rr-box.rr-mode-answer .fh{border-color:#2563eb}
+  .rr-box.rr-mode-figure{border-color:#d97706;background:rgba(217,119,6,.10)}
+  .rr-box.rr-mode-figure .rr-tag{background:#d97706}
+  .rr-box.rr-mode-figure .fh{border-color:#d97706}
+  .rr-saved-box{position:absolute;border:2px dashed #16a34a;background:rgba(22,163,74,.06);box-sizing:border-box;pointer-events:none}
+  .rr-saved-box.rr-saved-answer{border-color:#2563eb;background:rgba(37,99,235,.06)}
+  .rr-saved-box.rr-saved-figure{border-color:#d97706;background:rgba(217,119,6,.06)}
+  .rr-saved-box span{position:absolute;top:-16px;left:-2px;font-size:10px;color:#fff;background:#16a34a;padding:0 5px;border-radius:3px;white-space:nowrap}
+  .rr-saved-box.rr-saved-answer span{background:#2563eb}
+  .rr-saved-box.rr-saved-figure span{background:#d97706}
+  .rr-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:12px;font-size:11px;background:#dcfce7;color:#166534;border:1px solid #86efac}
+  .rr-chip-answer{background:#dbeafe;color:#1e40af;border-color:#93c5fd}
+  .rr-chip-figure{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+  .rr-chip a{color:inherit;font-weight:700;text-decoration:none;margin-left:2px}
 </style>
 
 <style>
@@ -311,10 +331,10 @@
   </section>
 </main>
 
-<!-- NCEE v35 框选重新识别弹窗 -->
+<!-- NCEE v46 按页存档浏览 + 多次框选重新识别弹窗 -->
 <div id="rrModal" class="modal hidden" style="z-index:60" onclick="if(event.target===this) closeRerecog()">
   <div class="modal-box" style="width:min(1080px,96vw)">
-    <div class="row"><b>框选重新识别</b><button class="ghost" style="margin-left:auto" onclick="closeRerecog()">关闭</button></div>
+    <div class="row"><b>按页调图 · 多次框选重新识别</b><button class="ghost" style="margin-left:auto" onclick="closeRerecog()">关闭</button></div>
     <label>① 选择题型（识别与回填均按此题型解析）</label>
     <div class="rr-types">
       <label><input type="radio" name="rrType" value="single" checked onchange="rrUpdateType()">单选题</label>
@@ -322,20 +342,33 @@
       <label><input type="radio" name="rrType" value="blank" onchange="rrUpdateType()">填空题</label>
       <label><input type="radio" name="rrType" value="solution" onchange="rrUpdateType()">解答题</label>
     </div>
-    <label id="rrBoxHint">② 在下方整页图上拖动两个框</label>
+    <label id="rrBoxHint">② 翻页调出本题所在页及前后几页存档（可跨页多次框选）</label>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">
-      <button class="ghost small" onclick="document.getElementById('rrPageFile').click()">上传整页图</button>
+      <button class="ghost small" onclick="rrStepPage(-2)">« 前2页</button>
+      <button class="ghost small" onclick="rrStepPage(-1)">‹ 上一页</button>
+      <select id="rrPageSel" class="small" onchange="rrLoadPage(this.value)" style="max-width:280px"></select>
+      <button class="ghost small" onclick="rrStepPage(1)">下一页 ›</button>
+      <button class="ghost small" onclick="rrStepPage(2)">后2页 »</button>
+      <button class="ghost small" onclick="document.getElementById('rrPageFile').click()">载入本地整页图</button>
       <input type="file" id="rrPageFile" accept="image/*" style="display:none" onchange="rrLoadPageFile(this)">
-      <button class="ghost small" onclick="rrAddFigure()" title="在整页图上框选题目图片，回填到编辑代码窗口">给题目框选图片</button>
       <span id="rrPageState" class="muted" style="font-size:12px"></span>
     </div>
+    <div id="rrModeRow" class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">
+      <button class="ghost small rr-mode-btn active" data-mode="stem" onclick="rrSetMode('stem')">框选题干</button>
+      <button class="ghost small rr-mode-btn" data-mode="answer" onclick="rrSetMode('answer')">框选答案</button>
+      <button class="ghost small rr-mode-btn" data-mode="figure" onclick="rrSetMode('figure')">框选图片</button>
+      <button class="ghost small" onclick="rrCommitActiveBox()">＋ 加入框选</button>
+      <button class="ghost small" onclick="rrClearCurrentBoxes()">清空本类</button>
+    </div>
+    <div id="rrBoxList" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"></div>
     <div id="rrStage" style="position:relative;display:inline-block;max-width:100%;overflow:auto;background:#f1f5f9">
       <img id="rrImg" style="display:block;max-width:100%">
-      <div id="rrBoxStem" class="rr-box"><span class="rr-tag">框1 题干</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i></div>
-      <div id="rrBoxAns" class="rr-box rr-ans"><span class="rr-tag">框2 答案</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i></div>
+      <div id="rrSavedBoxes"></div>
+      <div id="rrBoxActive" class="rr-box"><span class="rr-tag" id="rrActiveTag">当前框：题干</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i></div>
     </div>
-    <div class="row" style="margin-top:10px;gap:8px">
+    <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
       <button class="primary" onclick="rrRecognize()">开始识别并回填</button>
+      <button class="ghost small" onclick="rrAddFigure()" title="把已框选的图片区域加入编辑代码窗口，再点保存写库">把已框选图片加入题目</button>
       <span id="rrMsg" style="font-size:13px;color:#c33"></span>
     </div>
   </div>
@@ -813,6 +846,22 @@ async function cropFigureFromBase64(pageDataUrl, bbox) {
   } catch (e) {
     return pageDataUrl;
   }
+}
+
+
+// ===== NCEE v46：生成轻量存档页图（长边 0.75 倍、JPEG 0.72，识别仍用原高清图） =====
+let IMPORT_ARCHIVE = { fileName:'', pages:{} };
+async function makeArchivePageDataUrl(dataUrl) {
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * 0.75));
+    c.height = Math.max(1, Math.round(img.naturalHeight * 0.75));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.72);
+  } catch (e) { return dataUrl; }
 }
 
 // ---------- NCEE v30 滚动位置保持 ----------
@@ -1379,6 +1428,7 @@ async function runImport() {
   log(`开始处理：${file.name}${isWord ? '（Word，将先转换为图片）' : ''}`);
   try {
     const pageResults = {};
+    IMPORT_ARCHIVE = { fileName: file.name, pages: {} }; // NCEE v46：本次导入每一页的轻量存档
     const pageUrls = isWord ? await wordToPageDataUrls(file) : null;
     const pdf = isWord ? null : await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
     const pages = isWord
@@ -1404,6 +1454,8 @@ async function runImport() {
 
         const { questions } = await call('parsePage', { imageBase64, page: p, fileName: file.name });
         const { results } = await call('enrichQuestions', { questions });
+        // NCEE v46：无论本页是否识别出题目，都生成轻量存档图，供日后任意题调出重框
+        IMPORT_ARCHIVE.pages[p] = await makeArchivePageDataUrl(pageDataUrl);
         pageResults[p] = { questions: questions || [], results: results || [], pageDataUrl };
         log(`第 ${p} 页：识别 ${(questions || []).length} 题`);
       } catch (e) {
@@ -1989,22 +2041,16 @@ function copyShareLink(m, i) {
   })();
 }
 
-// ===== NCEE v35：框选重新识别 =====
-const RR = { m:null, i:null, kind:null, b1:[80,60,920,480], b2:[80,500,920,940] };
+// ===== NCEE v46：按页存档浏览 + 跨页多次框选重新识别 =====
+const RR = { m:null, i:null, kind:null, mode:'stem',
+  pages:[], currentPage:null, boxes:{stem:[],answer:[],figure:[]},
+  activeBox:[80,60,920,480], customSrc:'' };
+const RR_MODE_LABEL = { stem:'题干', answer:'答案', figure:'图片' };
 function rrSelType(){ const el=document.querySelector('#rrModal input[name="rrType"]:checked'); return el ? el.value : 'single'; }
 function rrUpdateType(){
-  const t=rrSelType(), hint=$('#rrBoxHint'); if(!hint) return;
+  const t=rrSelType(), hint=document.querySelector('#rrBoxHint'); if(!hint) return;
   const label={single:'单选题',multiple:'多选题',blank:'填空题',solution:'解答题'}[t]||'单选题';
-  const stemTag=$('#rrBoxStem .rr-tag'), ansTag=$('#rrBoxAns .rr-tag');
-  if(['single','multiple'].includes(t)){
-    hint.textContent='当前题型：'+label+' → 框1 框选题干+选项（A-D 四个），框2 框选解答+答案';
-    if(stemTag) stemTag.textContent='框1 题干+选项';
-    if(ansTag) ansTag.textContent='框2 答案+解析';
-  }else{
-    hint.textContent='当前题型：'+label+' → 框1 框选题目，框2 框选答案+解题过程';
-    if(stemTag) stemTag.textContent='框1 题目';
-    if(ansTag) ansTag.textContent='框2 答案+过程';
-  }
+  hint.textContent='② 当前题型：'+label+' → 翻页调出本题所在页及前后几页，拖动框选后点「＋ 加入框选」，可跨页多次追加';
 }
 function rrFindPageSrc(d, m){
   if(m==='draft' && d._pageDataUrl) return d._pageDataUrl;
@@ -2012,121 +2058,194 @@ function rrFindPageSrc(d, m){
   for(const f of (d.figures||[])){ if(f.cropDataUrl||f.url) return f.cropDataUrl||f.url; }
   return '';
 }
-function openRerecogModal(){
-  if(!codeCtx){ alert('请先打开编辑代码窗口'); return; }
-  const d=STORE[codeCtx.m][codeCtx.i];
-  RR.m=codeCtx.m; RR.i=codeCtx.i; RR.kind=codeCtx.kind;
-  const t=['single','multiple','blank','solution'].includes(d.examPart)?d.examPart:(isNceeMc(d)?'single':'solution');
-  const radio=document.querySelector('#rrModal input[name="rrType"][value="'+t+'"]');
-  if(radio) radio.checked=true;
-  rrUpdateType();
-  RR.b1=[80,60,920,480]; RR.b2=[80,500,920,940];
-  const src=rrFindPageSrc(d, codeCtx.m);
-  const img=$('#rrImg'); img.crossOrigin='anonymous';
-  img.onload=()=>{ rrDrawBoxes(); $('#rrPageState').textContent='整页图已载入，拖动两个框选择区域'; };
-  img.onerror=()=>{ $('#rrPageState').textContent='整页图加载失败，请点「上传整页图」'; };
-  if(src){ img.src=src; $('#rrPageState').textContent='正在载入整页图…'; }
-  else{ img.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='; $('#rrPageState').textContent='本题未存整页图，请点「上传整页图」'; }
-  $('#rrMsg').textContent='';
-  $('#rrModal').classList.remove('hidden');
-  bindRRDrag();
+function rrCurrentPage(){ return RR.pages.find(p=>String(p.pageNo)===String(RR.currentPage)) || RR.pages[0] || null; }
+function rrCurrentSrc(){
+  const p=rrCurrentPage(), img=document.querySelector('#rrImg');
+  return RR.customSrc || (p&&p.url) || (img&&img.src) || '';
 }
-function closeRerecog(){ $('#rrModal').classList.add('hidden'); }
-function rrDrawBoxes(){
-  const img=$('#rrImg'); if(!img||!img.naturalWidth) return;
-  const w=img.clientWidth||1,h=img.clientHeight||1;
-  [['#rrBoxStem',RR.b1],['#rrBoxAns',RR.b2]].forEach(([sel,b])=>{
-    const el=$(sel); if(!el) return;
-    el.style.left=(b[0]/1000*w)+'px'; el.style.top=(b[1]/1000*h)+'px';
-    el.style.width=((b[2]-b[0])/1000*w)+'px'; el.style.height=((b[3]-b[1])/1000*h)+'px';
-  });
+function rrSetMode(mode){
+  RR.mode=mode;
+  document.querySelectorAll('#rrModeRow .rr-mode-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===mode));
+  const tag=document.querySelector('#rrActiveTag');
+  if(tag) tag.textContent='当前框：'+(RR_MODE_LABEL[mode]||'题干');
+  rrDrawBoxes(); rrRenderBoxList();
 }
-function bindRRDrag(){
-  [['#rrBoxStem','b1'],['#rrBoxAns','b2']].forEach(([sel,key])=>{
-    const box=$(sel); if(!box||box.dataset.bound) return;
-    box.dataset.bound='1';
-    let mode=null,sx=0,sy=0,orig=null;
-    box.addEventListener('pointerdown',e=>{
-      const h=e.target.closest('.fh'); mode=h?h.dataset.h:'move';
-      sx=e.clientX; sy=e.clientY; orig=RR[key].slice();
-      try{ box.setPointerCapture(e.pointerId); }catch(_){}
-      e.preventDefault(); e.stopPropagation();
+function rrRenderBoxList(){
+  const el=document.querySelector('#rrBoxList'); if(!el) return;
+  const chips=[];
+  for(const k of ['stem','answer','figure']){
+    RR.boxes[k].forEach((b,idx)=>{
+      chips.push('<span class="rr-chip rr-chip-'+k+'">'+RR_MODE_LABEL[k]+' · 第'+b.pageLabel+'页 #'+(idx+1)+
+        ' <a href="javascript:void(0)" onclick="rrRemoveBox(\''+k+'\','+idx+')" title="移除">×</a></span>');
     });
-    box.addEventListener('pointermove',e=>{
-      if(!mode) return;
-      const img=$('#rrImg'); const w=img.clientWidth||1,h=img.clientHeight||1;
-      const dx=(e.clientX-sx)/w*1000, dy=(e.clientY-sy)/h*1000;
-      let [x1,y1,x2,y2]=orig;
-      if(mode==='move'){ x1+=dx; x2+=dx; y1+=dy; y2+=dy; }
-      else{
-        if(mode.indexOf('w')>=0) x1+=dx;
-        if(mode.indexOf('e')>=0) x2+=dx;
-        if(mode.indexOf('n')>=0) y1+=dy;
-        if(mode.indexOf('s')>=0) y2+=dy;
-      }
-      x1=Math.max(0,Math.min(990,x1)); y1=Math.max(0,Math.min(990,y1));
-      x2=Math.max(x1+10,Math.min(1000,x2)); y2=Math.max(y1+10,Math.min(1000,y2));
-      RR[key]=[x1,y1,x2,y2]; rrDrawBoxes();
-    });
-    const stop=e=>{ mode=null; try{ box.releasePointerCapture(e.pointerId); }catch(_){} };
-    box.addEventListener('pointerup',stop);
-    box.addEventListener('pointercancel',stop);
+  }
+  el.innerHTML=chips.length ? chips.join('') : '<span class="muted">尚未加入框选：拖动绿色框后点「＋ 加入框选」，可翻页后继续加入</span>';
+}
+function rrCommitActiveBox(){
+  const img=document.querySelector('#rrImg');
+  if(!img || !img.naturalWidth){ alert('请先载入页图'); return; }
+  const p=rrCurrentPage();
+  RR.boxes[RR.mode].push({
+    pageNo:p?p.pageNo:RR.currentPage, pageLabel:p?p.pageNo:'自定义',
+    url:rrCurrentSrc(), bbox:RR.activeBox.slice()
   });
+  RR.activeBox=[80,60,920,480];
+  rrDrawBoxes(); rrRenderBoxList();
+}
+function rrRemoveBox(kind, idx){
+  if(!RR.boxes[kind] || !RR.boxes[kind][idx]) return;
+  RR.boxes[kind].splice(idx,1); rrDrawBoxes(); rrRenderBoxList();
+}
+function rrClearCurrentBoxes(){ RR.boxes[RR.mode]=[]; rrDrawBoxes(); rrRenderBoxList(); }
+function rrRenderPageSelect(){
+  const sel=document.querySelector('#rrPageSel'); if(!sel) return;
+  sel.innerHTML=RR.pages.map(p=>'<option value="'+p.pageNo+'">第 '+p.pageNo+' 页'+(p.url?'':'（无存档）')+'</option>').join('');
+  if(RR.currentPage!=null) sel.value=String(RR.currentPage);
+}
+function rrLoadPage(pageNo){
+  const p=RR.pages.find(x=>String(x.pageNo)===String(pageNo)); if(!p) return;
+  RR.currentPage=p.pageNo; RR.customSrc='';
+  const img=document.querySelector('#rrImg'); img.crossOrigin='anonymous';
+  const state=document.querySelector('#rrPageState');
+  img.onload=()=>{ rrDrawBoxes(); if(state) state.textContent='第 '+p.pageNo+' 页已载入，可拖动框选并加入列表'; };
+  img.onerror=()=>{ if(state) state.textContent='第 '+p.pageNo+' 页加载失败'; };
+  if(p.url) img.src=p.url;
+  else img.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  rrRenderPageSelect(); rrRenderBoxList();
+  if(state) state.textContent='正在载入第 '+p.pageNo+' 页…';
+}
+function rrStepPage(delta){
+  const idx=RR.pages.findIndex(p=>String(p.pageNo)===String(RR.currentPage));
+  if(idx<0) return;
+  const next=Math.max(0,Math.min(RR.pages.length-1,idx+delta));
+  if(next!==idx) rrLoadPage(RR.pages[next].pageNo);
 }
 function rrLoadPageFile(input){
   const file=input.files&&input.files[0]; if(!file) return;
   const reader=new FileReader();
   reader.onload=()=>{
-    const img=$('#rrImg'); img.crossOrigin='anonymous';
-    img.onload=()=>{ rrDrawBoxes(); $('#rrPageState').textContent='整页图已载入，拖动两个框选择区域'; };
-    img.src=String(reader.result||'');
+    RR.customSrc=String(reader.result||'');
+    const img=document.querySelector('#rrImg'); img.crossOrigin='anonymous';
+    img.onload=()=>{ rrDrawBoxes(); const st=document.querySelector('#rrPageState'); if(st) st.textContent='已载入本地整页图，可拖动框选并加入列表'; };
+    img.src=RR.customSrc;
   };
-  reader.readAsDataURL(file);
-  input.value='';
+  reader.readAsDataURL(file); input.value='';
+}
+async function openRerecogModal(){
+  if(!codeCtx){ alert('请先打开编辑代码窗口'); return; }
+  const d=STORE[codeCtx.m][codeCtx.i];
+  RR.m=codeCtx.m; RR.i=codeCtx.i; RR.kind=codeCtx.kind;
+  RR.boxes={stem:[],answer:[],figure:[]}; RR.activeBox=[80,60,920,480]; RR.customSrc='';
+  const t=['single','multiple','blank','solution'].includes(d.examPart)?d.examPart:(isNceeMc(d)?'single':'solution');
+  const radio=document.querySelector('#rrModal input[name="rrType"][value="'+t+'"]');
+  if(radio) radio.checked=true;
+  rrUpdateType(); rrSetMode('stem');
+  document.querySelector('#rrModal').classList.remove('hidden');
+  const state=document.querySelector('#rrPageState');
+  if(state) state.textContent='正在调出本题所在页及前后几页…';
+  bindRRDrag();
+  let pages=[];
+  try{
+    const r=await call('getPdfPages',{ fileName:d.fileName, fileId:d.sourceFileId, pageNo:d.page, radius:3 });
+    pages=(r&&r.pages)||[];
+  }catch(_){}
+  if(!pages.length){
+    const src=rrFindPageSrc(d, codeCtx.m);
+    pages=[{ pageNo:d.page||'自定义', url:src||'' }];
+  }
+  RR.pages=pages;
+  const target=pages.find(p=>String(p.pageNo)===String(d.page)) || pages[0];
+  if(target) rrLoadPage(target.pageNo);
+  else if(state) state.textContent='本题未找到存档页图，请点「载入本地整页图」';
+}
+function closeRerecog(){ document.querySelector('#rrModal').classList.add('hidden'); }
+function rrDrawBoxes(){
+  const img=document.querySelector('#rrImg'); if(!img||!img.naturalWidth) return;
+  const w=img.clientWidth||1,h=img.clientHeight||1;
+  const box=document.querySelector('#rrBoxActive'); if(!box) return;
+  box.className='rr-box rr-mode-'+RR.mode;
+  box.style.left=(RR.activeBox[0]/1000*w)+'px'; box.style.top=(RR.activeBox[1]/1000*h)+'px';
+  box.style.width=((RR.activeBox[2]-RR.activeBox[0])/1000*w)+'px';
+  box.style.height=((RR.activeBox[3]-RR.activeBox[1])/1000*h)+'px';
+  const host=document.querySelector('#rrSavedBoxes'); if(!host) return;
+  const p=rrCurrentPage();
+  host.innerHTML=RR.boxes[RR.mode]
+    .map((b,idx)=>({b,idx}))
+    .filter(x=>String(x.b.pageNo)===String(p&&p.pageNo))
+    .map(({b,idx})=>{
+      const [x1,y1,x2,y2]=b.bbox;
+      return '<div class="rr-saved-box rr-saved-'+RR.mode+'" style="left:'+(x1/1000*w)+'px;top:'+(y1/1000*h)+'px;width:'+((x2-x1)/1000*w)+'px;height:'+((y2-y1)/1000*h)+'px"><span>'+RR_MODE_LABEL[RR.mode]+' #'+(idx+1)+'</span></div>';
+    }).join('');
+}
+function bindRRDrag(){
+  const box=document.querySelector('#rrBoxActive'); if(!box||box.dataset.bound) return;
+  box.dataset.bound='1';
+  let mode=null,sx=0,sy=0,orig=null;
+  box.addEventListener('pointerdown',e=>{
+    const h=e.target.closest('.fh'); mode=h?h.dataset.h:'move';
+    sx=e.clientX; sy=e.clientY; orig=RR.activeBox.slice();
+    try{ box.setPointerCapture(e.pointerId); }catch(_){}
+    e.preventDefault(); e.stopPropagation();
+  });
+  box.addEventListener('pointermove',e=>{
+    if(!mode) return;
+    const img=document.querySelector('#rrImg'), w=img.clientWidth||1,h=img.clientHeight||1;
+    const dx=(e.clientX-sx)/w*1000, dy=(e.clientY-sy)/h*1000;
+    let [x1,y1,x2,y2]=orig;
+    if(mode==='move'){ x1+=dx; x2+=dx; y1+=dy; y2+=dy; }
+    else{
+      if(mode.indexOf('w')>=0) x1+=dx;
+      if(mode.indexOf('e')>=0) x2+=dx;
+      if(mode.indexOf('n')>=0) y1+=dy;
+      if(mode.indexOf('s')>=0) y2+=dy;
+    }
+    x1=Math.max(0,Math.min(990,x1)); y1=Math.max(0,Math.min(990,y1));
+    x2=Math.max(x1+10,Math.min(1000,x2)); y2=Math.max(y1+10,Math.min(1000,y2));
+    RR.activeBox=[x1,y1,x2,y2]; rrDrawBoxes();
+  });
+  const stop=e=>{ mode=null; try{ box.releasePointerCapture(e.pointerId); }catch(_){} };
+  box.addEventListener('pointerup',stop);
+  box.addEventListener('pointercancel',stop);
 }
 function rrAddFigure(){
-  const img=$('#rrImg');
-  if(!img.naturalWidth){ alert('请先载入整页图'); return; }
   if(!codeCtx){ alert('请先打开编辑代码窗口'); return; }
-  const src=img.src;
-  FIG_EDITOR.m=codeCtx.m; FIG_EDITOR.i=codeCtx.i; FIG_EDITOR.j=-1;
-  FIG_EDITOR.kind='figures'; FIG_EDITOR.mode='code';
-  FIG_EDITOR.usingPage=true;
-  FIG_EDITOR.pageDataUrl=/^data:/.test(src)?src:'';
-  FIG_EDITOR.pageUrl=FIG_EDITOR.pageDataUrl?'':src;
-  FIG_EDITOR.initialBbox=[100,100,900,900];
-  FIG_EDITOR.bbox=[100,100,900,900];
-  FIG_EDITOR.callback=(dataUrl,bbox,pageRef)=>{
-    addImageUrlRow('codeImageRows', dataUrl);
-    const row=$('#codeImageRows').lastElementChild;
-    const inp=row&&row.querySelector('input.image-url');
-    if(inp){
-      inp.dataset.original=''; inp.dataset.bbox=JSON.stringify(bbox);
-      if(pageRef){ if(/^data:/.test(String(pageRef))) inp.dataset.pageDataUrl=String(pageRef); else inp.dataset.pageUrl=String(pageRef); }
+  const img=document.querySelector('#rrImg');
+  if(!img || !img.naturalWidth){ alert('请先载入页图'); return; }
+  let items=RR.boxes.figure.slice();
+  if(!items.length){
+    const p=rrCurrentPage();
+    items=[{ pageNo:p?p.pageNo:RR.currentPage, pageLabel:p?p.pageNo:'自定义', url:rrCurrentSrc(), bbox:RR.activeBox.slice() }];
+  }
+  (async()=>{
+    for(const b of items){
+      const dataUrl=await cropFigureFromBase64(b.url,b.bbox);
+      addImageUrlRow('codeImageRows', dataUrl);
+      const row=document.querySelector('#codeImageRows').lastElementChild;
+      const inp=row&&row.querySelector('input.image-url');
+      if(inp){
+        inp.dataset.original=''; inp.dataset.bbox=JSON.stringify(b.bbox);
+        if(b.url){ if(/^data:/.test(String(b.url))) inp.dataset.pageDataUrl=String(b.url); else inp.dataset.pageUrl=String(b.url); }
+      }
     }
-    setStatus('✓ 图片已加入编辑代码窗口，点「保存」写库');
-  };
-  $('#figEditorTitle').textContent='给题目框选图片（框选后回填到编辑代码窗口，再点保存）';
-  const fimg=$('#figEditorImg'); fimg.crossOrigin='anonymous';
-  fimg.onload=()=>drawFigBox();
-  fimg.src=src;
-  $('#figEditorUrl').value='';
-  $('#figEditorMsg').style.color='#15803d';
-  $('#figEditorMsg').textContent='底图=整页图，拖动绿色框选题目图片区域，点「确认框选并保存」。';
-  $('#figEditorModal').classList.remove('hidden');
-  drawFigBox(); bindFigDrag();
+    setStatus('✓ 已把 '+items.length+' 处框选图片加入编辑代码窗口，点「保存」写库');
+  })();
 }
 async function rrRecognize(){
-  const img=$('#rrImg');
-  if(!img.naturalWidth){ $('#rrMsg').style.color='#c33'; $('#rrMsg').textContent='请先载入整页图'; return; }
-  if(!codeCtx){ $('#rrMsg').style.color='#c33'; $('#rrMsg').textContent='编辑窗口已关闭'; return; }
-  const msg=$('#rrMsg'); msg.style.color='#b45309'; msg.textContent='正在识别，请稍候…';
+  const img=document.querySelector('#rrImg');
+  if(!img || !img.naturalWidth){ document.querySelector('#rrMsg').textContent='请先载入页图'; return; }
+  if(!codeCtx){ document.querySelector('#rrMsg').textContent='编辑窗口已关闭'; return; }
+  const msg=document.querySelector('#rrMsg'); msg.style.color='#b45309'; msg.textContent='正在识别，请稍候…';
   try{
-    const src=img.src;
-    const stemImage=await cropFigureFromBase64(src, RR.b1);
-    const answerImage=RR.b2 ? await cropFigureFromBase64(src, RR.b2) : '';
+    let stemItems=RR.boxes.stem.slice();
+    const ansItems=RR.boxes.answer.slice();
+    if(!stemItems.length){
+      const p=rrCurrentPage();
+      stemItems=[{ pageNo:p?p.pageNo:RR.currentPage, pageLabel:p?p.pageNo:'自定义', url:rrCurrentSrc(), bbox:RR.activeBox.slice() }];
+    }
+    const stemImages=await Promise.all(stemItems.map(b=>cropFigureFromBase64(b.url,b.bbox)));
+    const answerImages=await Promise.all(ansItems.map(b=>cropFigureFromBase64(b.url,b.bbox)));
     const questionType=rrSelType();
-    const res=await call('parsePage',{ mode:'reRecognize', stemImage, answerImage, questionType });
+    const res=await call('parsePage',{ mode:'reRecognize', stemImages, answerImages, questionType });
     if(!res || res.stem==null) throw new Error((res&&res.error)||'识别失败，未返回题干');
     const d=STORE[RR.m][RR.i];
     const isChoice=['single','multiple'].includes(res.examPart);
@@ -2138,15 +2257,14 @@ async function rrRecognize(){
     d.nceeType=d.examPart;
     d.type=res.type||(isChoice?'mc':'frq');
     d.answer_source='ai';
-    // 题型必须单独写库：编辑代码弹窗的「保存」只写 stem/choices/answer/figures，不含 examPart/type
     if(RR.m==='lib' && d.id){
       try{
         await call('updateQuestion',{ id:d.id, patch:{ examPart:d.examPart, type:d.type, answer_text:d.answer_text, answer_source:d.answer_source } });
-      }catch(err){ /* 题型写库失败不阻断回填，用户仍可手动用分类下拉修正 */ }
+      }catch(err){ /* 题型写库失败不阻断回填 */ }
     }
     closeRerecog();
     openCodeModal(RR.m, RR.i, RR.kind||'stem');
-    setStatus('✓ 已回填识别结果，请核对后点「保存」写库 · '+new Date().toLocaleTimeString('zh-CN'));
+    setStatus('✓ 已回填识别结果（'+stemItems.length+' 处题干 / '+ansItems.length+' 处答案），请核对后点「保存」 · '+new Date().toLocaleTimeString('zh-CN'));
   }catch(e){ msg.style.color='#c33'; msg.textContent='识别失败：'+e.message; }
 }
 
@@ -2786,15 +2904,31 @@ async function saveAll() {
     const queue = STORE.draft.slice();
     if (!queue.length) { alert('没有待保存的题目'); return; }
 
+    // NCEE v46：先把本次 PDF 的每一页压缩存档到 ncee_pdf_pages（含无题页），按 (文件,页) 去重
+    const pageUrlByNo = new Map();
+    if (IMPORT_ARCHIVE && IMPORT_ARCHIVE.fileName && Object.keys(IMPORT_ARCHIVE.pages || {}).length) {
+      const entries = Object.keys(IMPORT_ARCHIVE.pages).map(k => ({ pageNo: Number(k), dataUrl: IMPORT_ARCHIVE.pages[k] }))
+        .filter(x => x.pageNo > 0 && /^data:image\//.test(x.dataUrl)).sort((a, b) => a.pageNo - b.pageNo);
+      const chunks = [];
+      for (let i = 0; i < entries.length; i += 3) chunks.push(entries.slice(i, i + 3));
+      say(`正在按页存档 0/${entries.length} 页（压缩版）...`);
+      let donePages = 0;
+      await runPool(chunks, 3, async batch => {
+        const r = await call('savePdfPages', { fileName: IMPORT_ARCHIVE.fileName, pages: batch });
+        for (const p of ((r && r.pages) || [])) if (p && p.url) pageUrlByNo.set(p.pageNo, p.url);
+        donePages += batch.length;
+        say(`正在按页存档 ${donePages}/${entries.length} 页（压缩版）...`);
+      });
+    }
     const pageRefs = new Map();    // 整页 dataUrl -> cloud://
     const figureRefs = new Map();  // 题图 dataUrl -> cloud://
     const uniquePages = [], uniqueFigures = [];
     for (const d of queue) {
-      const p = d._pageDataUrl;
+      const p = pageUrlByNo.has(Number(d.page)) ? null : d._pageDataUrl;
       if (p && /^data:image\//.test(p) && !pageRefs.has(p) && !uniquePages.includes(p)) uniquePages.push(p);
       for (const arr of [d.figures, d.answerFigures]) {
         for (const f of (arr || [])) {
-          for (const k of ['cropDataUrl', 'url', 'pageDataUrl', 'dataUrl']) {
+          for (const k of ['cropDataUrl', 'url', 'dataUrl']) {
             const v = f[k];
             if (v && /^data:image\//.test(v) && !figureRefs.has(v) && !uniqueFigures.includes(v)) uniqueFigures.push(v);
           }
@@ -2820,13 +2954,13 @@ async function saveAll() {
       } catch (_) {}
     });
 
-    const cleanFig = f => {
+    const cleanFig = (f, pageUrl) => {
       const o = {};
       for (const k of Object.keys(f || {})) {
-        if (k.startsWith('_') || k === 'cropDataUrl' || k === 'dataUrl') continue;
+        if (k.startsWith('_') || k === 'cropDataUrl' || k === 'dataUrl' || k === 'pageDataUrl') continue;
         o[k] = f[k];
       }
-      for (const k of ['url', 'pageDataUrl', 'pageUrl']) {
+      for (const k of ['url', 'pageUrl']) {
         const v = o[k];
         if (v && /^data:image\//.test(v)) {
           const ref = figureRefs.get(v) || pageRefs.get(v);
@@ -2834,6 +2968,7 @@ async function saveAll() {
           else delete o[k];
         }
       }
+      if (pageUrl) o.pageUrl = pageUrl;
       return o;
     };
     const buildPayload = d => {
@@ -2843,18 +2978,10 @@ async function saveAll() {
       if (q.stem) q.stem = repairLatexControlChars(q.stem);
       if (q.answer_text) q.answer_text = repairLatexControlChars(q.answer_text);
       if (Array.isArray(q.choices)) q.choices = q.choices.map(c => Object.assign({}, c, { text: repairLatexControlChars(c.text) }));
-      const pageUrl = d._pageDataUrl ? pageRefs.get(d._pageDataUrl) : null;
+      const pageUrl = pageUrlByNo.get(Number(d.page)) || (d._pageDataUrl ? pageRefs.get(d._pageDataUrl) : null);
       if (pageUrl) q.pageUrl = pageUrl;
-      q.figures = (d.figures || []).map(f => {
-        const o = cleanFig(f);
-        if (pageUrl && !o.pageUrl) o.pageUrl = pageUrl;
-        return o;
-      });
-      q.answerFigures = (d.answerFigures || []).map(f => {
-        const o = cleanFig(f);
-        if (pageUrl && !o.pageUrl) o.pageUrl = pageUrl;
-        return o;
-      });
+      q.figures = (d.figures || []).map(f => cleanFig(f, pageUrl));
+      q.answerFigures = (d.answerFigures || []).map(f => cleanFig(f, pageUrl));
       return q;
     };
 
