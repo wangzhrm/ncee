@@ -83,6 +83,19 @@
   /* 题库专注模式：题目/选项/答案保持白底，其余区域统一灰底；答案默认隐藏 */
   body.hide-answers #libList .card { background: #fff; border-color: #dbe1ea; padding: 8px; }
   #libList .card .gray-bar { background: #dfe5ee; border: 1px solid #d3dae5; border-radius: 4px; padding: 3px 7px; margin: 4px 0; }
+  /* NCEE v47：合并卡片头部为一行，并压缩灰栏字体与高度，突出题目本身 */
+  #libList .card, #reviewDraft .card { padding: 7px 10px; margin-bottom: 6px; }
+  #libList .card .gray-bar, #reviewDraft .card .gray-bar { font-size: 11px; line-height: 1.25; padding: 2px 6px; margin: 2px 0; }
+  #libList .card .row, #reviewDraft .card .row { margin-bottom: 2px; }
+  #libList .card .class-view, #reviewDraft .card .class-view { gap: 2px 10px !important; }
+  #libList .card .class-view .tag, #reviewDraft .card .class-view .tag { font-size: 11px; }
+  #libList .card .class-view .tag b, #reviewDraft .card .class-view .tag b { font-size: 10.5px; }
+  #libList .card .card-ordinal, #reviewDraft .card .card-ordinal { font-weight: 650; color: #344054; white-space: nowrap; margin: 0 4px 0 0; }
+  #libList .card .gray-bar .lib-sel, #reviewDraft .card .gray-bar .lib-sel { margin: 0 5px 0 0 !important; }
+  #libList .card .gray-bar button.small, #reviewDraft .card .gray-bar button.small { font-size: 10px; padding: 1px 6px; line-height: 1.3; }
+  #libList .card .gray-bar select, #reviewDraft .card .gray-bar select { font-size: 11px; padding: 2px 5px; }
+  #libList .card .gray-bar .diff-stars, #reviewDraft .card .gray-bar .diff-stars { margin-left: 4px; }
+  #libList .card .gray-bar .diff-stars .star, #reviewDraft .card .gray-bar .diff-stars .star { font-size: 12px; }
   #libList .card .choice-area { background: #fff; border: 1px solid #e6eaf1; border-radius: 5px; padding: 5px 8px; }
   #libList .card .choice-label { background: #fff; border: 1px solid #e2e7ef; border-radius: 5px; padding: 6px 9px; margin: 5px 0; }
   #libList .card .rendered { background: #fff; border-color: #e2e7ef; }
@@ -1820,7 +1833,7 @@ function renderList(m) {
 }
 
 // 只读模式：把分类值直接显示为文本，未分类显示「未分类」
-function classViewHtml(d, m) {
+function classViewHtml(d, m, lead = '') {
   const ch = outline.find(c => String(c.id) === String(d.chapterId));
   let sec = null;
   if (d.sectionId) {
@@ -1840,7 +1853,7 @@ function classViewHtml(d, m) {
   if (d.fileName) tags.push(['PDF文件', d.fileName]);
   tags.push(['知识点', (m === 'lib' ? kpName : (d.knowledgePointName || '')) || '未分类']);
   const kpExtra = m === 'lib' && d.knowledgePoint && d.knowledgePoint.isExtra;
-  return `<div class="row gray-bar class-view">` +
+  return `<div class="row gray-bar class-view">` + lead +
     tags.map(([k, v]) => `<span class="tag"><b>${esc(k)}：</b>${esc(v || '未分类')}</span>`).join('') +
     (kpExtra ? `<span class="tag"><b>额外知识点：</b><span class="kp-extra-tag">需额外讲解</span></span>` : '') +
     `</div>`;
@@ -1931,14 +1944,15 @@ function cardHtml(m, i) {
     ? `<button class="ghost" onclick="removeDraft(${i})">删除</button>`
     : `<button class="primary" onclick="saveRow(${i})">保存修改</button>`;
 
+  // NCEE v47：复选框与题号并入分类行最前方，删除重复的题型/来源行
+  const ordTitle = `${d.page ? `PDF 第 ${d.page} 页 · ` : ''}${d.number ? `原题号 ${esc(d.number)}` : ''}`;
+  const lead = `${m === 'lib' ? `<input type="checkbox" class="lib-sel" value="${esc(d.id)}" onchange="onLibSelChange()" style="vertical-align:middle;cursor:pointer" title="勾选以删除">` : ''}${ordinal ? `<span class="card-ordinal" title="${ordTitle}">第 ${ordinal} 题</span>` : (d.number ? `<span class="card-ordinal" title="${ordTitle}">题号 ${esc(d.number)}</span>` : '<span class="card-ordinal">未编号</span>')}`;
+
   return `
   <div class="card">
-    <div class="meta gray-bar" title="${d.page ? `PDF 第 ${d.page} 页 · ` : ''}${d.number ? `原题号 ${esc(d.number)}` : ''}">
-      ${m === 'lib' ? `<input type="checkbox" class="lib-sel" value="${esc(d.id)}" onchange="onLibSelChange()" style="margin:0 8px 0 0;vertical-align:middle;cursor:pointer" title="勾选以删除">` : ''}${ordinal ? `第 ${ordinal} 题` : (d.number ? `题号 ${esc(d.number)}` : '未编号')} · ${NCEE_PART_LABEL[d.examPart] || NCEE_TYPE_LABEL[d.nceeType || d.type] || '未分类'}${d.sourceName ? ` · 来源：${esc(d.sourceName)}` : ''}
-    </div>
-
     ${EDIT_CLASSIFY ? `
-    <div class="row gray-bar">
+    <div class="row gray-bar card-head" title="${ordTitle}">
+      ${lead}
       <select onchange="edit('${m}', ${i}, 'examPart', this.value)">${partOpts}</select>
       <select onchange="edit('${m}', ${i}, 'chapterId', this.value || null)">
         <option value="">未分配章</option>${chapterOpts(d.chapterId)}
@@ -1952,7 +1966,7 @@ function cardHtml(m, i) {
         ${d.knowledgePoint && d.knowledgePoint.id ? `<button class="ghost small kp-edit-btn" title="编辑该知识点" onclick="event.stopPropagation();openKpEditById('${esc(d.knowledgePoint.id)}')">✎</button>` : ''}
       </span>` : ''}
       ${m === 'lib' ? actionBtn : ''}
-    </div>` : classViewHtml(d, m)}
+    </div>` : classViewHtml(d, m, lead)}
     ${!EDIT_CLASSIFY && m === 'draft' ? actionBtn : ''}
 
     <div class="row gray-bar"><b>题干</b>${stemBtns}${m === 'lib' ? starHtml(i, d.difficulty, true) : ''}</div>
