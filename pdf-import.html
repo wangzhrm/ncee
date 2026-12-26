@@ -326,6 +326,7 @@
       <div class="row">
         <b>章节管理</b>
         <span class="muted small">新增 / 改名 / 调整顺序 / 删除章和节；已有章 / 节改动即时自动保存，立即同步导入、题库与分析页。</span>
+        <button class="small" onclick="openOrphanCleanup()" style="margin-left:auto" title="扫描并删除未被引用的导入题图与整页存档图">清理孤儿图片</button>
       </div>
       <div class="row" style="margin-bottom:8px">
         <input type="number" id="omChapterNo" min="1" step="1" placeholder="章序号，如 10" style="width:140px" onkeydown="if(event.key==='Enter')omAddChapter()">
@@ -3874,6 +3875,65 @@ function omBindAutoSave() {
 }
 omBindAutoSave();
 
+
+// ===== NCEE v48：孤儿图片清理维护入口 =====
+function orphanFmtSize(bytes) {
+  const n = Number(bytes) || 0;
+  return n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : (n / 1024).toFixed(1) + ' KB';
+}
+function openOrphanCleanup() {
+  document.getElementById('orphanModal').classList.remove('hidden');
+  scanOrphanImages();
+}
+function closeOrphanCleanup() {
+  document.getElementById('orphanModal').classList.add('hidden');
+}
+function orphanCall(dryRun, maxDelete) {
+  const token = localStorage.getItem('ncee_admin_token_v1') || '';
+  return call('cleanupOrphanImages', { adminToken: token, dryRun, maxDelete });
+}
+async function scanOrphanImages() {
+  const box = document.getElementById('orphanResult');
+  const msg = document.getElementById('orphanMsg');
+  const btn = document.getElementById('orphanCleanBtn');
+  box.textContent = '正在扫描云存储中的孤儿图片…';
+  msg.textContent = '';
+  btn.disabled = true;
+  try {
+    const r = await orphanCall(true);
+    box.innerHTML = `已扫描 <b>${r.listed}</b> 个图片对象，受保护引用 <b>${r.protected}</b> 个；其中 <b style="color:#dc2626">${r.orphanCount}</b> 个为孤儿，预计可释放 <b>${orphanFmtSize(r.estimatedBytes)}</b>。`;
+    document.getElementById('orphanSamples').textContent = (r.orphanSamples || []).length ? '示例：' + r.orphanSamples.join('、') : '';
+    btn.disabled = !(r.orphanCount > 0);
+    btn.textContent = r.orphanCount ? `确认清理（最多 ${Math.min(500, r.orphanCount)} 个）` : '没有可清理的图片';
+  } catch (e) {
+    box.textContent = '扫描失败';
+    msg.textContent = e.message || String(e);
+  }
+}
+async function runOrphanCleanup() {
+  const msg = document.getElementById('orphanMsg');
+  const btn = document.getElementById('orphanCleanBtn');
+  if (!confirm('将永久删除未被引用的孤儿图片，此操作不可恢复。确定继续吗？')) return;
+  btn.disabled = true;
+  msg.textContent = '正在清理…';
+  try {
+    const r = await orphanCall(false, 500);
+    msg.textContent = '';
+    document.getElementById('orphanResult').innerHTML = `本次已删除 <b style="color:#16a34a">${r.deleted}</b> 个孤儿图片，释放 <b>${orphanFmtSize(r.deletedBytes)}</b>；仍有 <b>${r.remaining}</b> 个待清理（可再次点击清理）。`;
+    document.getElementById('orphanSamples').textContent = '';
+    if (r.remaining > 0) {
+      btn.disabled = false;
+      btn.textContent = '继续清理（最多 500 个）';
+    } else {
+      btn.disabled = true;
+      btn.textContent = '已清理干净';
+    }
+  } catch (e) {
+    msg.textContent = '清理失败：' + (e.message || String(e));
+    btn.disabled = false;
+  }
+}
+
 adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
 </script>
 <button id="answerToggle" class="hidden" type="button" data-tip="显示答案" title="显示 / 隐藏答案；隐藏时可点选项自测" onclick="toggleAnswers()"></button>
@@ -3915,6 +3975,22 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
       <button class="primary small" onclick="mergeDraftKps()">合并所选</button>
       <button class="ghost small" onclick="renameDraftKp()">重命名保留项</button>
       <span id="kpOrgMsg" style="color:#16a34a;font-size:12px"></span>
+    </div>
+  </div>
+</div>
+<!-- NCEE v48：孤儿图片清理维护入口 -->
+<div id="orphanModal" class="modal hidden" onclick="if(event.target===this) closeOrphanCleanup()">
+  <div class="panel" style="max-width:620px;width:94vw">
+    <div class="row"><b>清理孤儿图片</b><button class="ghost" style="margin-left:auto" onclick="closeOrphanCleanup()">关闭</button></div>
+    <div class="muted" style="font-size:12px;margin:6px 0;line-height:1.6">
+      仅扫描云存储 <code>figures/imports/</code> 与 <code>figures/pages/</code>；凡被题库题目、按页存档表或 AP 题库引用的图片，以及最近 10 分钟新上传的图片均受保护。删除操作不可恢复。
+    </div>
+    <div id="orphanResult" style="font-size:13px;line-height:1.8;margin:10px 0">正在扫描…</div>
+    <div id="orphanSamples" class="muted" style="font-size:11px;word-break:break-all;max-height:90px;overflow:auto"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="orphanCleanBtn" onclick="runOrphanCleanup()">确认清理</button>
+      <button class="ghost" onclick="scanOrphanImages()">重新扫描</button>
+      <span id="orphanMsg" style="font-size:12px;color:#c53030"></span>
     </div>
   </div>
 </div>
