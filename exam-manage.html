@@ -145,6 +145,10 @@ tr:hover td { background: #fafcff; }
 .fig-inline .fig-zbtn:hover:not(:disabled) { background: #dcfce7; }
 .fig-inline .fig-zbtn:disabled { opacity: .4; cursor: not-allowed; }
 .fig-inline .fig-zlevel { font-size: 10px; color: #475569; min-width: 32px; text-align: center; }
+
+/* NCEE v50：必修 / 选修分册独立编号 */
+.om-vol-head { margin: 12px 0 2px; padding: 5px 10px; border-left: 3px solid #16a34a; background: #f0fdf4; color: #166534; font-size: 12px; font-weight: 600; border-radius: 0 4px 4px 0; }
+select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
 .md-table { border-collapse: collapse; margin: 6px 0; }
 .md-table th, .md-table td { border: 1px solid #ccd4e0; padding: 3px 7px; }
 .md-table th { background: #eaf7ef; }
@@ -1375,7 +1379,11 @@ async function init() {
   try {
     const [o, s, src] = await Promise.all([call('outline'), call('studentList'), call('sourceList')]);
     outline = o.chapters; students = s.students;
-    $('#chapterSel').innerHTML = outline.map(c => `<option value="${esc(c.id)}">第${c.no}章 ${esc(c.title_zh)}</option>`).join('');
+    // NCEE v50：选修章标注「选修」，按必修在前、选修在后排序
+    outline.sort((a, b) => (String(a.volume) === 'elective' ? 1 : 0) - (String(b.volume) === 'elective' ? 1 : 0) ||
+      (Number(a.no) || 0) - (Number(b.no) || 0));
+    $('#chapterSel').innerHTML = outline.map(c => `<option value="${esc(c.id)}">` +
+      (String(c.volume) === 'elective' ? '选修' : '') + `第${esc(c.no)}章 ${esc(c.title_zh)}</option>`).join('');
     $('#sourceSel').innerHTML = '<option value="">全部来源</option>' +
       (src.sources || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
     onChapterChange(); onScopeChange();
