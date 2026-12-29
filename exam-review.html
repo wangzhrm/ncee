@@ -134,6 +134,17 @@ tr:hover td { background: #fafcff; }
 .fig-zoom-lightbox .fz-stage img { display:block; max-width:96vw; max-height:82vh; transform-origin:center center; cursor:grab; background:#fff; }
 .fig-zoom-lightbox .fz-stage img.dragging { cursor:grabbing; }
 .fig-zoom-lightbox .fz-hint { position:absolute; bottom:16px; color:#cbd5e1; font-size:12px; }
+
+/* NCEE v49：题图就地缩放，不弹出新界面 */
+.fig-zoomable { cursor: default; }
+.fig-inline { display: inline-flex; align-items: flex-start; gap: 5px; margin: 4px 0; max-width: 100%; vertical-align: top; }
+.fig-inline .fig-viewport { max-width: min(86vw, 960px); max-height: 60vh; overflow: auto; border: 1px solid #e2e7ef; border-radius: 4px; background: #fff; }
+.fig-inline img { display: block; max-width: 220px; max-height: 150px; border: 1px solid #e2e7ef; border-radius: 4px; }
+.fig-inline .fig-ctrl { display: flex; flex-direction: column; gap: 3px; align-items: center; flex: 0 0 auto; }
+.fig-inline .fig-zbtn { width: 24px; height: 24px; padding: 0; border: 1px solid #bbf7d0; border-radius: 5px; background: #f0fdf4; color: #166534; font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer; }
+.fig-inline .fig-zbtn:hover:not(:disabled) { background: #dcfce7; }
+.fig-inline .fig-zbtn:disabled { opacity: .4; cursor: not-allowed; }
+.fig-inline .fig-zlevel { font-size: 10px; color: #475569; min-width: 32px; text-align: center; }
 .md-table { border-collapse: collapse; margin: 6px 0; }
 .md-table th, .md-table td { border: 1px solid #ccd4e0; padding: 3px 7px; }
 .md-table th { background: #eaf7ef; }
@@ -741,11 +752,66 @@ function closeFigureZoom() {
   if (!other || other.style.display !== 'flex') document.body.style.overflow = '';
 }
 
+// ===== NCEE v49：题图就地缩放（图片旁 + / - ，保持在题库页面内） =====
+function figZoomHtml(url) {
+  return '<div class="fig-inline" data-zoom="1">' +
+    '<div class="fig-viewport"><img class="fig-zoomable" src="' + esc(url) + '" alt="figure" title="用右侧 + / - 就地缩放，不离开当前页面" /></div>' +
+    '<div class="fig-ctrl">' +
+      '<button type="button" class="fig-zbtn" data-act="in" title="放大">＋</button>' +
+      '<span class="fig-zlevel">100%</span>' +
+      '<button type="button" class="fig-zbtn" data-act="out" title="缩小">－</button>' +
+      '<button type="button" class="fig-zbtn" data-act="reset" title="还原 100%">↺</button>' +
+    '</div>' +
+  '</div>';
+}
+function figInlineZoom(wrap, factor) {
+  const img = wrap && wrap.querySelector('img');
+  if (!img) return;
+  let z = Number(wrap.dataset.zoom || 1);
+  z = factor === 0 ? 1 : Math.min(4, Math.max(0.5, Math.round(z * factor * 100) / 100));
+  if (wrap.dataset.fzBase === undefined) {
+    wrap.dataset.fzBase = '1';
+    wrap.dataset.fzBw = String(img.clientWidth || 220);
+    wrap.dataset.fzBh = String(img.clientHeight || 150);
+    wrap.dataset.fzOrigW = img.style.width || '';
+    wrap.dataset.fzOrigH = img.style.height || '';
+    wrap.dataset.fzOrigMaxW = img.style.maxWidth || '';
+    wrap.dataset.fzOrigMaxH = img.style.maxHeight || '';
+  }
+  const bw = Number(wrap.dataset.fzBw) || 220, bh = Number(wrap.dataset.fzBh) || 150;
+  if (z === 1) {
+    img.style.width = wrap.dataset.fzOrigW;
+    img.style.height = wrap.dataset.fzOrigH;
+    img.style.maxWidth = wrap.dataset.fzOrigMaxW;
+    img.style.maxHeight = wrap.dataset.fzOrigMaxH;
+  } else {
+    img.style.width = Math.max(20, Math.round(bw * z)) + 'px';
+    img.style.height = Math.max(20, Math.round(bh * z)) + 'px';
+    img.style.maxWidth = 'none';
+    img.style.maxHeight = 'none';
+  }
+  wrap.dataset.zoom = String(z);
+  const lbl = wrap.querySelector('.fig-zlevel');
+  if (lbl) lbl.textContent = Math.round(z * 100) + '%';
+  const minus = wrap.querySelector('[data-act="out"]'), plus = wrap.querySelector('[data-act="in"]');
+  if (minus) minus.disabled = z <= 0.5;
+  if (plus) plus.disabled = z >= 4;
+}
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest && e.target.closest('.fig-zbtn');
+  if (!b) return;
+  const wrap = b.closest('.fig-inline');
+  if (!wrap) return;
+  e.preventDefault(); e.stopPropagation();
+  const act = b.dataset.act;
+  figInlineZoom(wrap, act === 'reset' ? 0 : (act === 'in' ? 1.25 : 0.8));
+});
+
 // 按 [[FIGn]] 占位符就地插图，未使用的图片附在末尾（与 pdf-import.html 一致）
 function displayWithFigures(text, figures = []) {
   let html = displayText(text);
   const list = Array.isArray(figures) ? figures : [];
-  const imgHtml = f => `<img class="fig-zoomable" src="${esc(f.url)}" alt="figure" title="点击查看大图" style="max-width:420px;border:1px solid var(--line);display:block;margin:8px 0" onclick="openFigureZoom(this.src)">`;
+  const imgHtml = f => figZoomHtml(f.url);
   const used = new Set();
   html = html.replace(/\[\[FIG(\d+)\]\]/g, (_, n) => {
     const i = Number(n);
