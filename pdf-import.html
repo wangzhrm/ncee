@@ -232,6 +232,8 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
   .rr-chip-answer{background:#dbeafe;color:#1e40af;border-color:#93c5fd}
   .rr-chip-figure{background:#fef3c7;color:#92400e;border-color:#fcd34d}
   .rr-chip a{color:inherit;font-weight:700;text-decoration:none;margin-left:2px}
+/* NCEE v56：无前后页时明确禁用翻页按钮 */
+#rrModal button:disabled{opacity:.45;cursor:not-allowed}
 /* NCEE v53：选项框选独立配色，与题目/图片/答案区分 */
 .rr-mode-btn[data-mode="choices"].active{background:#7c3aed;border-color:#7c3aed}
 .rr-box.rr-mode-choices{border-color:#7c3aed;background:rgba(124,58,237,.10)}
@@ -241,6 +243,14 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
 .rr-saved-box.rr-saved-choices span{background:#7c3aed}
 .rr-chip-choices{background:#ede9fe;color:#5b21b6;border-color:#c4b5fd}
 #rrChoicesBtn[hidden]{display:none}
+/* NCEE v54：框选框右上角红色删除叉 */
+.rr-del-x{position:absolute;right:-11px;top:-11px;width:22px;height:22px;border-radius:50%;
+  background:#dc2626;color:#fff;border:2px solid #fff;font-size:15px;font-weight:700;line-height:18px;
+  text-align:center;padding:0;cursor:pointer;z-index:5;box-shadow:0 1px 4px #0004}
+.rr-del-x:hover{background:#b91c1c}
+.rr-saved-box{pointer-events:none}
+.rr-saved-box .rr-del-x{right:-9px;top:-9px;width:18px;height:18px;font-size:13px;line-height:14px;pointer-events:auto}
+
 </style>
 
 <style>
@@ -404,13 +414,14 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
     </div>
     <label id="rrBoxHint">② 翻页调出本题所在页及前后几页存档（可跨页多次框选）</label>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">
-      <button class="ghost small" onclick="rrStepPage(-2)">« 前2页</button>
-      <button class="ghost small" onclick="rrStepPage(-1)">‹ 上一页</button>
+      <button class="ghost small" id="rrPrev2" onclick="rrStepPage(-2)">« 前2页</button>
+      <button class="ghost small" id="rrPrev1" onclick="rrStepPage(-1)">‹ 上一页</button>
       <select id="rrPageSel" class="small" onchange="rrLoadPage(this.value)" style="max-width:280px"></select>
-      <button class="ghost small" onclick="rrStepPage(1)">下一页 ›</button>
-      <button class="ghost small" onclick="rrStepPage(2)">后2页 »</button>
-      <button class="ghost small" onclick="document.getElementById('rrPageFile').click()">载入本地整页图</button>
-      <input type="file" id="rrPageFile" accept="image/*" style="display:none" onchange="rrLoadPageFile(this)">
+      <button class="ghost small" id="rrNext1" onclick="rrStepPage(1)">下一页 ›</button>
+      <button class="ghost small" id="rrNext2" onclick="rrStepPage(2)">后2页 »</button>
+      <button class="ghost small" onclick="document.getElementById('rrPageFile').click()" title="可一次选择多张页图，按文件名顺序加入并在弹窗内翻页">载入本地整页图</button>
+      <input type="file" id="rrPageFile" accept="image/*" multiple style="display:none" onchange="rrLoadPageFile(this)">
+      <span id="rrPageNavHint" class="muted" style="font-size:12px"></span>
       <span id="rrPageState" class="muted" style="font-size:12px"></span>
     </div>
     <div id="rrModeRow" class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">
@@ -426,7 +437,7 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
     <div id="rrStage" style="position:relative;display:inline-block;max-width:100%;overflow:auto;background:#f1f5f9">
       <img id="rrImg" style="display:block;max-width:100%">
       <div id="rrSavedBoxes"></div>
-      <div id="rrBoxActive" class="rr-box"><span class="rr-tag" id="rrActiveTag">当前框：题干</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i></div>
+      <div id="rrBoxActive" class="rr-box"><span class="rr-tag" id="rrActiveTag">当前框：题干</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i><button class="rr-del-x" type="button" title="删除这个框选框" onpointerdown="event.stopPropagation();event.preventDefault()" onclick="rrDeleteActiveBox()">×</button></div>
     </div>
     <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
       <button class="primary" onclick="rrRecognize()">识别并追加到题目</button>
@@ -2196,6 +2207,7 @@ function rrCurrentSrc(){
 }
 function rrSetMode(mode){
   RR.mode=mode;
+  RR.activeBoxHidden=false;
   document.querySelectorAll('#rrModeRow .rr-mode-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===mode));
   const tag=document.querySelector('#rrActiveTag');
   if(tag) tag.textContent='当前框：'+(RR_MODE_LABEL[mode]||'题目');
@@ -2206,7 +2218,16 @@ function rrAddBox(mode){
   if(mode==='choices' && !rrIsChoiceType()){
     alert('只有单项选择题和多项选择题才有选项'); return;
   }
+  // v56：rrSetMode 会重置 activeBoxHidden，先快照原状态，避免隐藏时点增加按钮误提交默认大框
+  const wasHidden=RR.activeBoxHidden;
   rrSetMode(mode);
+  if(wasHidden){
+    RR.activeBoxHidden=false;
+    rrDrawBoxes();
+    const st=document.querySelector('#rrPageState');
+    if(st) st.textContent='已显示「'+(RR_MODE_LABEL[mode]||'题目')+'」绿色框选框，拖动调整后再点「＋ 增加…框选」，或直接点「识别并追加到题目」';
+    return;
+  }
   rrCommitActiveBox();
 }
 function rrRenderBoxList(){
@@ -2220,7 +2241,14 @@ function rrRenderBoxList(){
   }
   el.innerHTML=chips.length ? chips.join('') : '<span class="muted">尚未加入框选：拖动绿色框后点「＋ 加入框选」，可翻页后继续加入</span>';
 }
+function rrDeleteActiveBox(){
+  RR.activeBoxHidden=true;
+  const box=document.querySelector('#rrBoxActive'); if(box) box.style.display='none';
+  const st=document.querySelector('#rrPageState');
+  if(st) st.textContent='已删除当前框选框；可拖动新框或翻页后重新框选';
+}
 function rrCommitActiveBox(){
+  if(RR.activeBoxHidden){ alert('当前框选框已删除，请先在图上重新框选'); return; }
   const img=document.querySelector('#rrImg');
   if(!img || !img.naturalWidth){ alert('请先载入页图'); return; }
   const p=rrCurrentPage();
@@ -2228,8 +2256,10 @@ function rrCommitActiveBox(){
     pageNo:p?p.pageNo:RR.currentPage, pageLabel:p?p.pageNo:'自定义',
     url:rrCurrentSrc(), bbox:RR.activeBox.slice()
   });
-  RR.activeBox=[80,60,920,480];
+  RR.activeBoxHidden=true;
   rrDrawBoxes(); rrRenderBoxList();
+  const st=document.querySelector('#rrPageState');
+  if(st) st.textContent='已加入「'+(RR_MODE_LABEL[RR.mode]||'题目')+'」框选第 '+RR.boxes[RR.mode].length+' 块；在图上重新拖动可再框一块，或直接点「识别并追加到题目」';
 }
 function rrRemoveBox(kind, idx){
   if(!RR.boxes[kind] || !RR.boxes[kind][idx]) return;
@@ -2238,8 +2268,25 @@ function rrRemoveBox(kind, idx){
 function rrClearCurrentBoxes(){ RR.boxes[RR.mode]=[]; rrDrawBoxes(); rrRenderBoxList(); }
 function rrRenderPageSelect(){
   const sel=document.querySelector('#rrPageSel'); if(!sel) return;
-  sel.innerHTML=RR.pages.map(p=>'<option value="'+p.pageNo+'">第 '+p.pageNo+' 页'+(p.url?'':'（无存档）')+'</option>').join('');
+  sel.innerHTML=RR.pages.map(p=>'<option value="'+esc(p.pageNo)+'">第 '+esc(p.pageNo)+' 页'+(p.url?'':'（无存档）')+'</option>').join('');
   if(RR.currentPage!=null) sel.value=String(RR.currentPage);
+  rrRenderPageNav();
+}
+// NCEE v56：按当前存档页与索引刷新翻页按钮可用状态，避免「点了没反应」
+function rrRenderPageNav(){
+  const idx=RR.pages.findIndex(p=>String(p.pageNo)===String(RR.currentPage));
+  const n=RR.pages.length;
+  const set=(id,delta)=>{
+    const b=document.querySelector('#'+id); if(!b) return;
+    const target=idx+delta;
+    b.disabled = idx<0 || n<=1 || target<0 || target>=n;
+    b.title = n<=1 ? '本题所在 PDF 暂无前后页存档，可点「载入本地整页图」'
+      : (target<0 ? '已经是存档第一页' : target>=n ? '已经是存档最后一页' : '');
+  };
+  set('rrPrev2',-2); set('rrPrev1',-1); set('rrNext1',1); set('rrNext2',2);
+  const sel=document.querySelector('#rrPageSel'); if(sel) sel.disabled = n<=1;
+  const hint=document.querySelector('#rrPageNavHint');
+  if(hint) hint.textContent = n>1 ? ('存档 '+(idx+1)+' / '+n+' 页') : (n===1 ? '仅 1 页存档' : '无存档');
 }
 function rrLoadPage(pageNo){
   const p=RR.pages.find(x=>String(x.pageNo)===String(pageNo)); if(!p) return;
@@ -2251,30 +2298,63 @@ function rrLoadPage(pageNo){
   if(p.url) img.src=p.url;
   else img.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   rrRenderPageSelect(); rrRenderBoxList();
-  if(state) state.textContent='正在载入第 '+p.pageNo+' 页…';
+  if(state) state.textContent = p.url
+    ? ('正在载入第 '+p.pageNo+' 页…')
+    : ('第 '+p.pageNo+' 页无存档图，请点「载入本地整页图」选择本题页及前后页');
 }
 function rrStepPage(delta){
   const idx=RR.pages.findIndex(p=>String(p.pageNo)===String(RR.currentPage));
   if(idx<0) return;
-  const next=Math.max(0,Math.min(RR.pages.length-1,idx+delta));
-  if(next!==idx) rrLoadPage(RR.pages[next].pageNo);
+  const next=idx+delta, st=document.querySelector('#rrPageState');
+  if(next<0 || next>=RR.pages.length){
+    const bound=Math.max(0,Math.min(RR.pages.length-1,next));
+    if(st) st.textContent = next<0 ? '已经是这份 PDF 的第一页存档' : '已经是这份 PDF 的最后存档页';
+    if(bound!==idx) rrLoadPage(RR.pages[bound].pageNo);
+    return;
+  }
+  rrLoadPage(RR.pages[next].pageNo);
 }
+// NCEE v56：支持一次选多张本地页图，按文件名自然排序纳入翻页列表（不设 customSrc，避免跨页串图）
 function rrLoadPageFile(input){
-  const file=input.files&&input.files[0]; if(!file) return;
-  const reader=new FileReader();
-  reader.onload=()=>{
-    RR.customSrc=String(reader.result||'');
-    const img=document.querySelector('#rrImg'); img.crossOrigin='anonymous';
-    img.onload=()=>{ rrDrawBoxes(); const st=document.querySelector('#rrPageState'); if(st) st.textContent='已载入本地整页图，可拖动框选并加入列表'; };
-    img.src=RR.customSrc;
-  };
-  reader.readAsDataURL(file); input.value='';
+  const files=Array.from(input.files||[]); if(!files.length) return;
+  let done=0;
+  const loaded=[];
+  files.forEach(file=>{
+    const reader=new FileReader();
+    reader.onload=()=>{
+      loaded.push({ name:file.name, src:String(reader.result||'') });
+      if(++done===files.length){
+        loaded.sort((a,b)=>String(a.name).localeCompare(String(b.name),'zh-CN',{numeric:true}));
+        let start;
+        if(RR.pages.length===1 && !RR.pages[0].url){ RR.pages=[]; start=1; }
+        else{
+          const blank=RR.pages.findIndex(p=>!p.url);
+          if(blank>=0){ start=Number(RR.pages[blank].pageNo)||0; RR.pages.splice(blank,1); }
+          else start=RR.pages.reduce((m,p)=>Math.max(m,Number(p.pageNo)||0),0)+1;
+        }
+        const used=new Set(RR.pages.map(p=>String(p.pageNo)));
+        loaded.forEach((it,k)=>{
+          let no=start+k;
+          while(used.has(String(no))) no++;
+          used.add(String(no));
+          RR.pages.push({ pageNo:no, url:it.src, local:true });
+        });
+        RR.pages.sort((a,b)=>String(a.pageNo).localeCompare(String(b.pageNo),'zh-CN',{numeric:true}));
+        RR.customSrc='';
+        rrLoadPage(start);
+        const st=document.querySelector('#rrPageState');
+        if(st) st.textContent='已载入 '+loaded.length+' 张本地整页图，可用「上一页 / 下一页」翻阅';
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+  input.value='';
 }
 async function openRerecogModal(){
   if(!codeCtx){ alert('请先打开编辑代码窗口'); return; }
   const d=STORE[codeCtx.m][codeCtx.i];
   RR.m=codeCtx.m; RR.i=codeCtx.i; RR.kind=codeCtx.kind;
-  RR.boxes={stem:[],choices:[],figure:[],answer:[]}; RR.activeBox=[80,60,920,480]; RR.customSrc='';
+  RR.boxes={stem:[],choices:[],figure:[],answer:[]}; RR.activeBox=[80,60,920,480]; RR.activeBoxHidden=false; RR.customSrc='';
   const t=['single','multiple','blank','solution'].includes(d.examPart)?d.examPart:(isNceeMc(d)?'single':'solution');
   const radio=document.querySelector('#rrModal input[name="rrType"][value="'+t+'"]');
   if(radio) radio.checked=true;
@@ -2285,17 +2365,19 @@ async function openRerecogModal(){
   bindRRDrag();
   let pages=[];
   try{
-    const r=await call('getPdfPages',{ fileName:d.fileName, fileId:d.sourceFileId, pageNo:d.page, radius:3 });
+    // NCEE v56：一次取回该 PDF 的全部存档页，上一页/下一页可在整份文件范围内自由翻阅
+    const r=await call('getPdfPages',{ fileName:d.fileName, fileId:d.sourceFileId, pageNo:d.page, all:true });
     pages=(r&&r.pages)||[];
   }catch(_){}
   if(!pages.length){
     const src=rrFindPageSrc(d, codeCtx.m);
     pages=[{ pageNo:d.page||'自定义', url:src||'' }];
   }
-  RR.pages=pages;
-  const target=pages.find(p=>String(p.pageNo)===String(d.page)) || pages[0];
-  if(target) rrLoadPage(target.pageNo);
-  else if(state) state.textContent='本题未找到存档页图，请点「载入本地整页图」';
+  RR.pages=pages.slice().sort((a,b)=>String(a.pageNo).localeCompare(String(b.pageNo),'zh-CN',{numeric:true}));
+  const target=RR.pages.find(p=>String(p.pageNo)===String(d.page)) || RR.pages[0];
+  rrRenderPageSelect();
+  if(target && target.url) rrLoadPage(target.pageNo);
+  else if(state) state.textContent='本题所在 PDF 未保存整页存档，请点「载入本地整页图」选择本题页及前后页';
 }
 function closeRerecog(){ document.querySelector('#rrModal').classList.add('hidden'); }
 function rrDrawBoxes(){
@@ -2303,6 +2385,7 @@ function rrDrawBoxes(){
   const w=img.clientWidth||1,h=img.clientHeight||1;
   const box=document.querySelector('#rrBoxActive'); if(!box) return;
   box.className='rr-box rr-mode-'+RR.mode;
+  box.style.display=RR.activeBoxHidden?'none':'block';
   box.style.left=(RR.activeBox[0]/1000*w)+'px'; box.style.top=(RR.activeBox[1]/1000*h)+'px';
   box.style.width=((RR.activeBox[2]-RR.activeBox[0])/1000*w)+'px';
   box.style.height=((RR.activeBox[3]-RR.activeBox[1])/1000*h)+'px';
@@ -2313,7 +2396,7 @@ function rrDrawBoxes(){
     .filter(x=>String(x.b.pageNo)===String(p&&p.pageNo))
     .map(({b,idx})=>{
       const [x1,y1,x2,y2]=b.bbox;
-      return '<div class="rr-saved-box rr-saved-'+RR.mode+'" style="left:'+(x1/1000*w)+'px;top:'+(y1/1000*h)+'px;width:'+((x2-x1)/1000*w)+'px;height:'+((y2-y1)/1000*h)+'px"><span>'+RR_MODE_LABEL[RR.mode]+' #'+(idx+1)+'</span></div>';
+      return '<div class="rr-saved-box rr-saved-'+RR.mode+'" style="left:'+(x1/1000*w)+'px;top:'+(y1/1000*h)+'px;width:'+((x2-x1)/1000*w)+'px;height:'+((y2-y1)/1000*h)+'px"><span>'+RR_MODE_LABEL[RR.mode]+' #'+(idx+1)+'</span><button class="rr-del-x" type="button" title="删除这个框选框" onclick="rrRemoveBox(\''+RR.mode+'\','+idx+')">×</button></div>';
     }).join('');
 }
 function bindRRDrag(){
@@ -4246,5 +4329,6 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
     </div>
   </div>
 </div>
+<!-- NCEE v56 -->
 </body>
 </html>
