@@ -137,10 +137,11 @@ tr:hover td { background: #fafcff; }
 
 /* NCEE v49：题图就地缩放，不弹出新界面 */
 .fig-zoomable { cursor: default; }
-.fig-inline { display: inline-flex; align-items: flex-start; gap: 5px; margin: 4px 0; max-width: 100%; vertical-align: top; }
+/* NCEE v52：控制条固定在图片正上方左对齐，图片缩放只向右下扩展，按钮位置不变 */
+.fig-inline { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; margin: 4px 0; max-width: 100%; vertical-align: top; }
 .fig-inline .fig-viewport { max-width: min(86vw, 960px); max-height: 60vh; overflow: auto; border: 1px solid #e2e7ef; border-radius: 4px; background: #fff; }
 .fig-inline img { display: block; max-width: 220px; max-height: 150px; border: 1px solid #e2e7ef; border-radius: 4px; }
-.fig-inline .fig-ctrl { display: flex; flex-direction: column; gap: 3px; align-items: center; flex: 0 0 auto; }
+.fig-inline .fig-ctrl { display: flex; flex-direction: row; gap: 3px; align-items: center; flex: 0 0 auto; }
 .fig-inline .fig-zbtn { width: 24px; height: 24px; padding: 0; border: 1px solid #bbf7d0; border-radius: 5px; background: #f0fdf4; color: #166534; font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer; }
 .fig-inline .fig-zbtn:hover:not(:disabled) { background: #dcfce7; }
 .fig-inline .fig-zbtn:disabled { opacity: .4; cursor: not-allowed; }
@@ -761,14 +762,15 @@ function closeFigureZoom() {
 
 // ===== NCEE v49：题图就地缩放（图片旁 + / - ，保持在题库页面内） =====
 function figZoomHtml(url) {
+  // NCEE v52：控制条置于图片上方左对齐（DOM 顺序先控制条后图片），与图片宽度解耦
   return '<div class="fig-inline" data-zoom="1">' +
-    '<div class="fig-viewport"><img class="fig-zoomable" src="' + esc(url) + '" alt="figure" title="用右侧 + / - 就地缩放，不离开当前页面" /></div>' +
     '<div class="fig-ctrl">' +
       '<button type="button" class="fig-zbtn" data-act="in" title="放大">＋</button>' +
       '<span class="fig-zlevel">100%</span>' +
       '<button type="button" class="fig-zbtn" data-act="out" title="缩小">－</button>' +
       '<button type="button" class="fig-zbtn" data-act="reset" title="还原 100%">↺</button>' +
     '</div>' +
+    '<div class="fig-viewport"><img class="fig-zoomable" src="' + esc(url) + '" alt="figure" title="用上方 + / - 就地缩放，不离开当前页面" /></div>' +
   '</div>';
 }
 function figInlineZoom(wrap, factor) {
