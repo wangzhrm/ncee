@@ -381,7 +381,8 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
       <div class="row">
         <b>章节管理</b>
         <span class="muted small">新增 / 改名 / 调整顺序 / 删除章和节；必修与选修各自从第 1 章起独立编号，所有选修排在必修之后；已有章 / 节改动即时自动保存。</span>
-        <button class="small" onclick="openOrphanCleanup()" style="margin-left:auto" title="扫描并删除未被引用的导入题图与整页存档图">清理孤儿图片</button>
+        <button class="small" onclick="openCorrectionStats()" title="查看框选修正前后对照记录">修正记录</button>
+        <button class="small" onclick="openOrphanCleanup()" title="扫描并删除未被引用的导入题图与整页存档图">清理孤儿图片</button>
       </div>
       <div class="row" style="margin-bottom:8px">
         <select id="omChapterVolume" title="所属册" onchange="omVolumeChange()" style="width:92px"><option value="required">必修</option><option value="elective">选修</option></select>
@@ -2465,6 +2466,25 @@ async function rrRecognize(){
   const msg=document.querySelector('#rrMsg'); msg.style.color='#b45309'; msg.textContent='正在识别并追加，请稍候…';
   try{
     const d=STORE[RR.m][RR.i];
+    // NCEE v57：记录调整前范围与文本，识别追加后一并上报对照表（不影响原有识别流程）
+    const corrBefore = {
+      stem: String(d.stem || ''),
+      choices: JSON.stringify(d.choices || []),
+      answer_text: String(d.answer_text || ''),
+      layout: d.layout || null,
+      figureCount: (d.figures || []).length,
+    };
+    const corrRecords = [];
+    const corrBeforeBox = corrBefore.layout && corrBefore.layout.question ? corrBefore.layout.question : null;
+    const pushCorr = (part, afterBbs, beforeText, afterText, customBefore) => {
+      if(RR.m !== 'lib' || !d.id || !afterBbs || !afterBbs.length) return;
+      const before = customBefore || (corrBeforeBox ? [corrBeforeBox] : null);
+      corrRecords.push({
+        questionId: d.id, fileName: d.fileName || '', pageNo: d.page || RR.currentPage || null,
+        part, beforeBbox: before, afterBbox: afterBbs,
+        beforeText, afterText,
+      });
+    };
     const stemItems=RR.boxes.stem.slice();
     const choiceItems=RR.boxes.choices.slice();
     const figItems=RR.boxes.figure.slice();
@@ -2476,6 +2496,11 @@ async function rrRecognize(){
     if(figItems.length){
       await rrAppendFigureBoxes(d, figItems);
       parts.push('图片 +'+figItems.length);
+      pushCorr('figure', figItems.map(b=>b.bbox), 'figures='+corrBefore.figureCount,
+        JSON.stringify(figItems.map(b=>b.bbox)),
+        (corrBefore.layout && corrBefore.layout.figures && corrBefore.layout.figures.length
+          ? corrBefore.layout.figures
+          : (d.figures || []).map(f=>f.bbox).filter(Boolean)));
     }
     if(stemItems.length){
       const images=await Promise.all(stemItems.map(b=>cropFigureFromBase64(b.url,b.bbox)));
@@ -2484,6 +2509,7 @@ async function rrRecognize(){
       if(add){
         d.stem=d.stem && String(d.stem).trim() ? String(d.stem).trim()+'\n'+add : add;
         parts.push('题目追加');
+        pushCorr('stem', stemItems.map(b=>b.bbox), corrBefore.stem, add);
       }
     }
     if(choiceItems.length){
@@ -2493,6 +2519,7 @@ async function rrRecognize(){
       const merged=rrMergeChoices(d.choices, res&&res.choices);
       d.choices=merged.choices;
       parts.push(merged.added ? '选项补充 +'+merged.added : '选项无新增');
+      pushCorr('choices', choiceItems.map(b=>b.bbox), corrBefore.choices, JSON.stringify((res && res.choices) || []));
     }
     if(ansItems.length){
       const images=await Promise.all(ansItems.map(b=>cropFigureFromBase64(b.url,b.bbox)));
@@ -2506,6 +2533,10 @@ async function rrRecognize(){
       const am=res&&res.answer_mc;
       if(am && !d.answer_mc) d.answer_mc=am;
       parts.push('答案追加');
+      pushCorr('answer', ansItems.map(b=>b.bbox), corrBefore.answer_text, at);
+    }
+    if(corrRecords.length){
+      try { await call('recordCorrection', { records: corrRecords }); } catch(_) {}
     }
     closeRerecog();
     openCodeModal(RR.m, RR.i, RR.kind||'stem');
@@ -2784,6 +2815,8 @@ async function saveCodeModal() {
   if (m === 'lib' && d.id) {
     try {
       await call('updateQuestion', { id: d.id, patch });
+      // NCEE v57：只有点了保存的修正才算真正采纳，供后续学习过滤噪声
+      try { await call('recordCorrection', { markSaved: true, questionId: d.id }); } catch (_) {}
       setStatus('源码已保存 · ' + new Date().toLocaleTimeString('zh-CN'));
     } catch (e) {
       $('#codeModalMsg').textContent = '保存失败：' + e.message;
@@ -3235,6 +3268,11 @@ async function saveAll() {
       if (Array.isArray(q.choices)) q.choices = q.choices.map(c => Object.assign({}, c, { text: repairLatexControlChars(c.text) }));
       const pageUrl = pageUrlByNo.get(Number(d.page)) || (d._pageDataUrl ? pageRefs.get(d._pageDataUrl) : null);
       if (pageUrl) q.pageUrl = pageUrl;
+      // NCEE v57：主识别原始版面框仅留档，不参与题面渲染
+      if (!q.layout && d._bbox) q.layout = {
+        question: d._bbox,
+        figures: (d.figures || []).map(f => f.bbox).filter(Boolean),
+      };
       q.figures = (d.figures || []).map(f => cleanFig(f, pageUrl));
       q.answerFigures = (d.answerFigures || []).map(f => cleanFig(f, pageUrl));
       return q;
@@ -4329,6 +4367,40 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
     </div>
   </div>
 </div>
+<!-- NCEE v57：框选修正前后对照埋点 -->
+<div id="corrStatsModal" class="modal hidden" onclick="if(event.target===this) closeCorrectionStats()">
+  <div class="panel" style="max-width:680px;width:94vw">
+    <div class="row"><b>框选修正记录</b><button class="ghost" style="margin-left:auto" onclick="closeCorrectionStats()">关闭</button></div>
+    <div class="muted" style="font-size:12px;margin:6px 0;line-height:1.6">记录每次「增加题目 / 选项 / 图片 / 答案框选」的调整前、调整后归一化坐标与文本快照；只有随后点「保存」的记录才标记为 saved。当前仅采集数据，不改变识别行为。</div>
+    <div id="corrStatsBody" style="font-size:13px;line-height:1.8;margin:10px 0">正在读取…</div>
+  </div>
+</div>
+<script>
+function openCorrectionStats(){
+  document.getElementById('corrStatsModal').classList.remove('hidden');
+  loadCorrectionStats();
+}
+function closeCorrectionStats(){
+  document.getElementById('corrStatsModal').classList.add('hidden');
+}
+async function loadCorrectionStats(){
+  const box=document.getElementById('corrStatsBody');
+  try{
+    const r=await call('correctionStats', {});
+    const fmt=o=>Object.keys(o||{}).map(k=>esc(k)+': '+o[k]).join('、') || '无';
+    const rows=(r.recent||[]).map(x=>
+      '<div style="border-top:1px solid var(--line);padding:4px 0;font-size:12px">'+
+      esc(x.file_name||'(未关联文件)')+' · 第'+(x.page_no||'?')+'页 · '+esc(x.part)+
+      ' · '+esc(x.status)+' · 前框 '+(x.before_bbox?esc(JSON.stringify(x.before_bbox)):'无')+
+      ' → 后框 '+esc(JSON.stringify(x.after_bbox||[]))+'</div>').join('');
+    box.innerHTML='<div>总计 <b>'+(r.total||0)+'</b> 条，其中有调整前基准框 <b>'+(r.withBefore||0)+'</b> 条</div>'+
+      '<div class="muted" style="font-size:12px">按部位：'+fmt(r.byPart)+' ｜ 按状态：'+fmt(r.byStatus)+'</div>'+
+      '<div class="muted" style="font-size:12px">按文件：'+fmt(r.byFile)+'</div>'+
+      '<div style="margin-top:8px"><b>最近记录</b></div>'+(rows||'<div class="muted">暂无记录</div>');
+  }catch(e){ box.textContent='读取失败：'+e.message; }
+}
+</script>
 <!-- NCEE v56 -->
+<!-- NCEE v57 -->
 </body>
 </html>
