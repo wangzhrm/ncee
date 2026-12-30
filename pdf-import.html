@@ -209,6 +209,8 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
   #libSource  { width: 140px; }
   #libFile    { width: 195px; }
   #libPart    { width: 145px; }
+/* NCEE v51：题库难度星级筛选 */
+#libDifficulty { width: 136px; }
   /* NCEE v46：按页浏览 + 多次框选 */
   .rr-mode-btn.active{background:#16a34a;color:#fff;border-color:#16a34a}
   .rr-mode-btn[data-mode="answer"].active{background:#2563eb;border-color:#2563eb}
@@ -325,6 +327,24 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
           <option value="2A">三、填空题</option>
           <option value="2B">四、解答题</option>
           <option value="unassigned">未分类</option>
+        </select>
+        <select id="libDifficulty" onchange="onLibFilterChange(); loadLibrary()" title="按难度星级筛选题目">
+          <option value="">全部难度</option>
+          <option value="0">未标记（0 星）</option>
+          <optgroup label="恰好 N 星">
+            <option value="1">★ 1 星</option>
+            <option value="2">★★ 2 星</option>
+            <option value="3">★★★ 3 星</option>
+            <option value="4">★★★★ 4 星</option>
+            <option value="5">★★★★★ 5 星</option>
+          </optgroup>
+          <optgroup label="星级范围">
+            <option value="min2">≥ 2 星</option>
+            <option value="min3">≥ 3 星</option>
+            <option value="min4">≥ 4 星</option>
+            <option value="max2">≤ 2 星</option>
+            <option value="max3">≤ 3 星</option>
+          </optgroup>
         </select>
         <button class="primary" onclick="loadLibrary()">查询</button>
         <button class="small" id="libSelectAllBtn" onclick="toggleLibSelectAll()">全选本页</button>
@@ -1440,7 +1460,7 @@ function showSectionQuestions() {
 
 // 章变化时刷新节下拉框（导入页）
 $('#chapterSel').addEventListener('change', e => fillSectionSelect($('#sectionSel'), e.target.value));
-['libChapter', 'libSection', 'libSource', 'libFile', 'libPart'].forEach(id => {
+['libChapter', 'libSection', 'libSource', 'libFile', 'libPart', 'libDifficulty'].forEach(id => { // NCEE v51
   const el = document.getElementById(id);
   if (el) el.addEventListener('change', () => syncSelectTitle(el));
 });
@@ -1948,7 +1968,8 @@ async function setDifficulty(i, val) {
   try {
     await call('updateQuestion', { id: d.id, patch: { difficulty: val } });
     setStatus('难度已保存 · ' + (val ? val + ' 星' : '未标记') + ' · ' + new Date().toLocaleTimeString('zh-CN'));
-    renderList('lib');
+    if (libDifficultyActive()) await loadLibrary(); // NCEE v51：星级变化后立即按筛选条件重查
+    else renderList('lib');
   } catch (e) {
     d.difficulty = old;
     alert('保存难度失败：' + e.message);
@@ -3099,6 +3120,21 @@ async function saveAll() {
 }
 
 // ---------- 题库 ----------
+// ===== NCEE v51：题库难度星级筛选 =====
+function libDifficultyValue() { const el = $('#libDifficulty'); return el ? el.value : ''; }
+function libDifficultyActive() { return !!libDifficultyValue(); }
+function libDifficultyLabel() {
+  const el = $('#libDifficulty');
+  return el && el.value ? ((el.options[el.selectedIndex] || {}).text || '') : '全部难度';
+}
+// 下拉值编码：'0'-'5' 恰好 N 星（0=未标记）；'minN' 至少 N 星；'maxN' 至多 N 星
+function libDifficultyParams() {
+  const v = libDifficultyValue(), p = {};
+  if (/^[0-5]$/.test(v)) p.difficulty = Number(v);
+  else if (/^min[1-5]$/.test(v)) p.difficultyMin = Number(v.slice(3));
+  else if (/^max[1-5]$/.test(v)) p.difficultyMax = Number(v.slice(3));
+  return p;
+}
 // includeFile=false 用于刷新 PDF 下拉：不能带当前文件条件，否则其他 PDF 会被排除
 function libParams(includeFile = true) {
   const p = {
@@ -3107,6 +3143,8 @@ function libParams(includeFile = true) {
     sourceId: $('#libSource').value || undefined,
     examPart: $('#libPart').value || undefined,
   };
+  Object.assign(p, libDifficultyParams()); // NCEE v51：难度星级筛选
+
   if (includeFile) p.sourceFileId = $('#libFile').value || undefined;
   return p;
 }
@@ -3199,7 +3237,7 @@ async function deleteFiltered() {
     const fileSel = $('#libFile');
     const fileLabel = fileSel && fileSel.value && fileSel.selectedIndex >= 0
       ? fileSel.options[fileSel.selectedIndex].text : '全部PDF';
-    if (!confirm(`将删除符合当前筛选条件的 ${n} 道题目（${fileLabel}）。\n此操作不可恢复，确定继续吗？`)) return;
+    if (!confirm(`将删除符合当前筛选条件的 ${n} 道题目（${fileLabel} · ${libDifficultyLabel()}）。\n此操作不可恢复，确定继续吗？`)) return;
     const token = localStorage.getItem('ncee_admin_token_v1') || '';
     const { deleted } = await call('listQuestions', { ...params, action: 'delete', adminToken: token });
     alert(`已删除 ${deleted} 道题目`);
