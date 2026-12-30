@@ -328,7 +328,7 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
           <option value="2B">四、解答题</option>
           <option value="unassigned">未分类</option>
         </select>
-        <select id="libDifficulty" onchange="onLibFilterChange(); loadLibrary()" title="按难度星级筛选题目">
+        <select id="libDifficulty" onchange="onLibDifficultyChange()" title="按难度星级筛选题目">
           <option value="">全部难度</option>
           <option value="0">未标记（0 星）</option>
           <optgroup label="恰好 N 星">
@@ -3135,6 +3135,8 @@ function libDifficultyParams() {
   else if (/^max[1-5]$/.test(v)) p.difficultyMax = Number(v.slice(3));
   return p;
 }
+// 选完星级立即出结果：loadLibrary 的返回值里已按难度重算 PDF 文件下拉，无需二次查询
+async function onLibDifficultyChange() { await loadLibrary(); }
 // includeFile=false 用于刷新 PDF 下拉：不能带当前文件条件，否则其他 PDF 会被排除
 function libParams(includeFile = true) {
   const p = {
