@@ -7,7 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <title>NCEE 高考数学 题库</title>
-<!-- NCEE v63 -->
+<!-- NCEE v64 -->
 <script>
   window.NCEE_SHARE_MODE = /[?&]share=/.test(location.search);
   window.NCEE_SHARE_ID = window.NCEE_SHARE_MODE
@@ -2957,11 +2957,41 @@ function closeCodeModal() {
   restoreScroll(y);
 }
 
+function buildEditCorrectionRecords(d, before) {
+  const recs = [];
+  if (!d || !d.id || !before) return recs;
+  const base = { questionId: d.id, fileName: d.fileName || '', pageNo: Number(d.page) || null };
+  const bboxOf = arr => (arr || []).map(f => f && f.bbox).filter(b => Array.isArray(b) && b.length === 4);
+  const oldFigs = before.figures || [];
+  const newFigs = d.figures || [];
+  const oldBoxes = bboxOf(oldFigs), newBoxes = bboxOf(newFigs);
+  if (oldFigs.length > newFigs.length) {
+    recs.push({ ...base, part: 'figure_drop', beforeBbox: oldBoxes, afterBbox: newBoxes,
+      beforeText: before.stem || '', afterText: d.stem || '' });
+  } else if (oldFigs.length === newFigs.length && JSON.stringify(oldBoxes) !== JSON.stringify(newBoxes)) {
+    recs.push({ ...base, part: 'figure_edit', beforeBbox: oldBoxes, afterBbox: newBoxes });
+  }
+  if (before.stem !== d.stem) {
+    recs.push({ ...base, part: 'stem_edit', beforeBbox: [], afterBbox: [],
+      beforeText: before.stem || '', afterText: d.stem || '' });
+  }
+  const oldChoices = JSON.stringify(before.choices || []);
+  const oldAnswer = String(before.answer_text || '') + '|' + String(before.answer_mc || '');
+  const newAnswer = String(d.answer_text || '') + '|' + String(d.answer_mc || '');
+  if (oldChoices !== JSON.stringify(d.choices || []) || oldAnswer !== newAnswer) {
+    recs.push({ ...base, part: 'text_edit', beforeBbox: [], afterBbox: [],
+      beforeText: oldChoices + ' / ' + oldAnswer, afterText: JSON.stringify(d.choices || []) + ' / ' + newAnswer });
+  }
+  return recs;
+}
+
 async function saveCodeModal() {
   if (!codeCtx) return;
   const y = typeof codeCtx.scrollY === 'number' ? codeCtx.scrollY : stashScroll();
   const { m, i } = codeCtx;
   const d = STORE[m][i];
+  // NCEE v64：编辑代码保存前后留痕，供后续核对 PDF 识别该改什么
+  const beforeSnapshot = { stem: d.stem, choices: JSON.parse(JSON.stringify(d.choices || [])), answer_text: d.answer_text, answer_mc: d.answer_mc, figures: JSON.parse(JSON.stringify(d.figures || [])) };
   const fields = Array.from($('#codeModalFields').querySelectorAll('textarea.code-field'));
   const stemEl = fields.find(f => f.dataset.role === 'stem');
   if (stemEl) d.stem = stemEl.value;
@@ -3012,6 +3042,9 @@ async function saveCodeModal() {
   if (m === 'lib' && d.id) {
     try {
       await call('updateQuestion', { id: d.id, patch });
+      // NCEE v64：记录删图 / 改图框 / 改题干 / 改选项答案
+      const editRecs = buildEditCorrectionRecords(d, beforeSnapshot);
+      if (editRecs.length) { try { await call('recordCorrection', { records: editRecs }); } catch (_) {} }
       // NCEE v57：只有点了保存的修正才算真正采纳，供后续学习过滤噪声
       try { await call('recordCorrection', { markSaved: true, questionId: d.id }); } catch (_) {}
       setStatus('源码已保存 · ' + new Date().toLocaleTimeString('zh-CN'));
@@ -4783,7 +4816,7 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
 <div id="corrStatsModal" class="modal hidden" onclick="if(event.target===this) closeCorrectionStats()">
   <div class="panel" style="max-width:680px;width:94vw">
     <div class="row"><b>框选修正记录</b><button class="ghost" style="margin-left:auto" onclick="closeCorrectionStats()">关闭</button></div>
-    <div class="muted" style="font-size:12px;margin:6px 0;line-height:1.6">记录每次「增加题目 / 选项 / 图片 / 答案框选」的调整前、调整后归一化坐标与文本快照；只有随后点「保存」的记录才标记为 saved。当前仅采集数据，不改变识别行为。</div>
+    <div class="muted" style="font-size:12px;margin:6px 0;line-height:1.6">记录「增加题目 / 选项 / 图片 / 答案框选」的调整前后坐标与文本快照，以及「编辑代码」里删图 / 改图框 / 改题干 / 改选项答案的修改前后对照。当前生效的识别规则：<b>题干只提「图1」时仅纳入第一张题图；只有题干明确同时提到「图2」才纳入第二张图</b>（解析中的辅助线图不纳入题目）。</div>
     <div id="corrStatsBody" style="font-size:13px;line-height:1.8;margin:10px 0">正在读取…</div>
   </div>
 </div>
@@ -4800,11 +4833,16 @@ async function loadCorrectionStats(){
   try{
     const r=await call('correctionStats', {});
     const fmt=o=>Object.keys(o||{}).map(k=>esc(k)+': '+o[k]).join('、') || '无';
-    const rows=(r.recent||[]).map(x=>
-      '<div style="border-top:1px solid var(--line);padding:4px 0;font-size:12px">'+
+    const rows=(r.recent||[]).map(x=>{
+      const snip = s => s ? String(s).replace(/\s+/g,' ').slice(0,90) : '';
+      const txt = (x.before_text || x.after_text)
+        ? '<div class="muted" style="font-size:11px">前：'+esc(snip(x.before_text))+
+          ' ｜ 后：'+esc(snip(x.after_text))+'</div>' : '';
+      return '<div style="border-top:1px solid var(--line);padding:4px 0;font-size:12px">'+
       esc(x.file_name||'(未关联文件)')+' · 第'+(x.page_no||'?')+'页 · '+esc(x.part)+
       ' · '+esc(x.status)+' · 前框 '+(x.before_bbox?esc(JSON.stringify(x.before_bbox)):'无')+
-      ' → 后框 '+esc(JSON.stringify(x.after_bbox||[]))+'</div>').join('');
+      ' → 后框 '+esc(JSON.stringify(x.after_bbox||[]))+txt+'</div>';
+    }).join('');
     box.innerHTML='<div>总计 <b>'+(r.total||0)+'</b> 条，其中有调整前基准框 <b>'+(r.withBefore||0)+'</b> 条</div>'+
       '<div class="muted" style="font-size:12px">按部位：'+fmt(r.byPart)+' ｜ 按状态：'+fmt(r.byStatus)+'</div>'+
       '<div class="muted" style="font-size:12px">按文件：'+fmt(r.byFile)+'</div>'+
