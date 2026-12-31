@@ -7,7 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <title>NCEE 高考数学 题库</title>
-<!-- NCEE v61 -->
+<!-- NCEE v62 -->
 <script>
   window.NCEE_SHARE_MODE = /[?&]share=/.test(location.search);
   window.NCEE_SHARE_ID = window.NCEE_SHARE_MODE
@@ -23,9 +23,14 @@
   #shareView .rendered { background: none; border: none; padding: 0; margin: 0; white-space: pre-wrap; }
   #shareView img { max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 4px; }
   #shareView .katex { font-size: 1.02em; }
-  /* NCEE v61：题库内容搜索框 */
-  .lib-search-row { margin-top: 8px; align-items: center; }
-  #libSearch { box-sizing: border-box; flex: 1 1 320px; min-width: 220px; }
+  /* NCEE v62：折叠式题库搜索（放大镜触发） */
+  #libSearchToggle { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; border: 1px solid #e2e7ef; background: #fff; color: #667085; cursor: pointer; vertical-align: middle; }
+  #libSearchToggle:hover { background: #f0fdf4; border-color: #86efac; color: #16a34a; }
+  #libSearchToggle.on { background: #dcfce7; border-color: #16a34a; color: #15803d; }
+  #libSearchToggle svg { width: 15px; height: 15px; display: block; }
+  .row.lib-search-row { display: none; margin-top: 8px; align-items: center; }
+  .row.lib-search-row.open { display: flex; }
+  #libSearch { box-sizing: border-box; flex: 1 1 320px; min-width: 220px; max-width: 680px; }
   #libSearchInfo { white-space: nowrap; }
 </style>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
@@ -376,10 +381,11 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
         <button class="primary" onclick="loadLibrary()">查询</button>
         <button class="small" id="libSelectAllBtn" onclick="toggleLibSelectAll()">全选本页</button>
         <button class="small" style="color:var(--red)" onclick="deleteSelected()" title="删除勾选的题目">删除所选</button>
-        <button class="small" style="color:var(--red)" onclick="deleteFiltered()" title="删除符合当前所有筛选条件的题目">删除筛选结果</button>
+        <span class="lib-del-search" style="display:inline-flex;align-items:center;gap:6px"><button class="small" style="color:var(--red)" onclick="deleteFiltered()" title="删除符合当前所有筛选条件的题目">删除筛选结果</button><button id="libSearchToggle" onclick="toggleLibSearch()" title="搜索题目内容" aria-label="搜索题目内容"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="16.5" y1="16.5" x2="21" y2="21"></line></svg></button></span>
       </div>
-      <div class="row lib-search-row">
-        <input id="libSearch" type="search" placeholder="搜索题目内容：题干 / 选项 / 答案 / 题号 / 知识点（空格分隔多个关键词）" oninput="onLibSearchInput()" autocomplete="off" title="按题目内容即时搜索，不影响删除筛选结果">
+      <div class="row lib-search-row" id="libSearchRow">
+        <input id="libSearch" type="search" placeholder="输入关键词：题干 / 选项 / 答案 / 题号 / 知识点（空格分隔多个关键词）" oninput="onLibSearchInput()" onkeydown="if(event.key==='Enter')applyLibSearch()" autocomplete="off" title="输入关键词后点「搜索」或按回车，不影响删除筛选结果">
+        <button class="primary small" onclick="applyLibSearch()">搜索</button>
         <span id="libSearchInfo" class="muted small"></span>
         <button class="small" id="libSearchClear" onclick="clearLibSearch()" style="display:none">清除搜索</button>
       </div>
@@ -3497,9 +3503,10 @@ const LIB_SEARCH_SYM = {
   '→':' to ', '⇒':' Rightarrow ', '−':' - ', '–':' - ', '—':' - ', '\u00a0':' '
 };
 const LIB_SEARCH_KEEP_CMD = /^\\(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|log|ln|lg|lim|max|min|sup|inf|sqrt|abs|vec|alpha|beta|gamma|delta|theta|lambda|mu|pi|omega|infty|angle|triangle|parallel|perp|geq|leq|neq|approx|times|div|pm|to|cdot|in|notin|subset|supset|cup|cap|forall|exists|sum|int|binom|mod|gcd|lcm)$/;
-let libSearchTimer = null;
+let libSearchApplied = '';
 let libSearchLoadedAll = false;
-function libSearchText() { const el = $('#libSearch'); return el ? String(el.value || '').trim() : ''; }
+function libSearchText() { return libSearchApplied; }
+function libSearchInputText() { const el = $('#libSearch'); return el ? String(el.value || '').trim() : ''; }
 function normalizeLibSearch(v) {
   let t = String(v == null ? '' : v);
   t = t.replace(/<[^>]*>/g, ' ');
@@ -3544,18 +3551,28 @@ function libVisibleIndices() {
   return out;
 }
 function updateLibSearchInfo(count) {
-  const info = $('#libSearchInfo'), clr = $('#libSearchClear');
-  const kw = libSearchText();
+  const info = $('#libSearchInfo'), clr = $('#libSearchClear'), btn = $('#libSearchToggle');
+  const kw = libSearchApplied;
   if (info) info.textContent = kw ? '匹配 ' + count + ' / ' + STORE.lib.length + ' 题' : '';
-  if (clr) clr.style.display = kw ? '' : 'none';
+  if (clr) clr.style.display = (kw || libSearchInputText()) ? '' : 'none';
+  if (btn) {
+    btn.classList.toggle('on', !!kw);
+    btn.title = kw ? '搜索中：' + kw + '（点击展开/收起搜索框）' : '搜索题目内容';
+  }
 }
 function onLibSearchInput() {
-  clearTimeout(libSearchTimer);
-  libSearchTimer = setTimeout(applyLibSearch, 180);
+  updateLibSearchInfo(libVisibleIndices().length);
+}
+function toggleLibSearch() {
+  const row = $('#libSearchRow');
+  if (!row) return;
+  const open = row.classList.toggle('open');
+  if (open) { const el = $('#libSearch'); if (el) { el.focus(); el.select(); } }
+  updateLibSearchInfo(libVisibleIndices().length);
 }
 async function applyLibSearch() {
-  clearTimeout(libSearchTimer);
-  if (libSearchText() && !libSearchLoadedAll) {
+  libSearchApplied = libSearchInputText();
+  if (libSearchApplied && !libSearchLoadedAll) {
     try {
       const { questions, sourceFiles } = await call('listQuestions', { ...libParams(true), limit: 1000 });
       STORE.lib = questions || [];
@@ -3568,7 +3585,7 @@ async function applyLibSearch() {
 }
 function clearLibSearch() {
   const el = $('#libSearch'); if (el) el.value = '';
-  clearTimeout(libSearchTimer);
+  libSearchApplied = '';
   renderListKeepScroll('lib');
 }
 // ===== NCEE v51：题库难度星级筛选 =====
