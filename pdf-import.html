@@ -7,6 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <title>NCEE 高考数学 题库</title>
+<!-- NCEE v61 -->
 <script>
   window.NCEE_SHARE_MODE = /[?&]share=/.test(location.search);
   window.NCEE_SHARE_ID = window.NCEE_SHARE_MODE
@@ -22,8 +23,10 @@
   #shareView .rendered { background: none; border: none; padding: 0; margin: 0; white-space: pre-wrap; }
   #shareView img { max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 4px; }
   #shareView .katex { font-size: 1.02em; }
-  /* NCEE v60：定位链接命中卡片高亮 */
-  .card.locate-hit { outline: 3px solid #16a34a !important; outline-offset: 2px; box-shadow: 0 0 0 6px rgba(22,163,74,.18); background: #f0fdf4 !important; }
+  /* NCEE v61：题库内容搜索框 */
+  .lib-search-row { margin-top: 8px; align-items: center; }
+  #libSearch { box-sizing: border-box; flex: 1 1 320px; min-width: 220px; }
+  #libSearchInfo { white-space: nowrap; }
 </style>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
 <style>
@@ -374,6 +377,11 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
         <button class="small" id="libSelectAllBtn" onclick="toggleLibSelectAll()">全选本页</button>
         <button class="small" style="color:var(--red)" onclick="deleteSelected()" title="删除勾选的题目">删除所选</button>
         <button class="small" style="color:var(--red)" onclick="deleteFiltered()" title="删除符合当前所有筛选条件的题目">删除筛选结果</button>
+      </div>
+      <div class="row lib-search-row">
+        <input id="libSearch" type="search" placeholder="搜索题目内容：题干 / 选项 / 答案 / 题号 / 知识点（空格分隔多个关键词）" oninput="onLibSearchInput()" autocomplete="off" title="按题目内容即时搜索，不影响删除筛选结果">
+        <span id="libSearchInfo" class="muted small"></span>
+        <button class="small" id="libSearchClear" onclick="clearLibSearch()" style="display:none">清除搜索</button>
       </div>
     </div>
     <div id="libList"></div>
@@ -1319,43 +1327,11 @@ async function init() {
     document.body.classList.add('share-mode');
     return initShare();
   }
-  const focusId = qs.get('focus');
   if (qs.get('tab') === 'lib') showTab('lib');
   if (qs.get('tab') === 'outline') showTab('outline');
   setStatus('登录中…');
   await loadData(true);
   if (qs.get('openKp') === '1') openKpTree();
-  if (focusId) await locateQuestionInLib(focusId);
-}
-// NCEE v60：从分享定位链接回到题库，自动清除遮挡筛选、全量载入并滚动高亮该题
-async function locateQuestionInLib(id){
-  const key = String(id || '').trim();
-  if (!key) return;
-  let idx = STORE.lib.findIndex(d => String(d.id) === key);
-  if (idx < 0) {
-    ['#libChapter','#libSection','#libSource','#libPart','#libFile','#libDifficulty'].forEach(sel => {
-      const el = $(sel); if (el) el.value = '';
-    });
-    try {
-      const r = await call('listQuestions', { limit: 1000 });
-      if (r && Array.isArray(r.questions)) {
-        STORE.lib = r.questions;
-        if (r.sourceFiles) fillPdfFileSelect(r.sourceFiles);
-        renderList('lib');
-        if (typeof onLibSelChange === 'function') onLibSelChange();
-      }
-    } catch (e) {}
-    idx = STORE.lib.findIndex(d => String(d.id) === key);
-  }
-  showTab('lib');
-  if (idx < 0) { setStatus('未找到定位题目（可能已删除）'); return; }
-  const card = document.querySelectorAll('#libList .card')[idx];
-  if (card) {
-    card.classList.add('locate-hit');
-    try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-    setTimeout(() => card.classList.remove('locate-hit'), 8000);
-  }
-  setStatus('已定位到分享的这道题（第 ' + (idx + 1) + ' 题）');
 }
 
 // NCEE v25：免登录分享视图，只显示题干、图片和选项；不含答案/解析/来源/章节
@@ -1982,10 +1958,15 @@ function renderList(m) {
     $('#draftCount').textContent = `待审阅：${list.length} 题`;
     $('#saveBtn').disabled = !list.length;
   }
+  // NCEE v61：搜索只过滤显示，卡片 onclick 仍使用 STORE.lib 的真实索引
+  const visible = m === 'lib' ? libVisibleIndices() : list.map((_, i) => i);
   const box = m === 'draft' ? $('#reviewDraft') : $('#libList');
-  box.innerHTML = list.length ? list.map((_, i) => cardHtml(m, i)).join('') : '<p>暂无题目</p>';
+  box.innerHTML = visible.length
+    ? visible.map(i => cardHtml(m, i)).join('')
+    : (m === 'lib' && libSearchText() ? '<p>没有匹配的题目，试试更短的关键词或清除搜索</p>' : '<p>暂无题目</p>');
+  if (m === 'lib') updateLibSearchInfo(visible.length);
   renderMath(box);
-  list.forEach((d, i) => mountGraphs(`${m}-${i}`, d));
+  visible.forEach(i => mountGraphs(`${m}-${i}`, list[i]));
 }
 
 // 只读模式：把分类值直接显示为文本，未分类显示「未分类」
@@ -2074,8 +2055,7 @@ function cardHtml(m, i) {
 
   // 题干/答案的源码按钮：一键复制、弹窗编辑；题库题目可复制免登录分享链接
   const shareBtn = (m === 'lib' && d.id)
-    ? `<button class="ghost small" onclick="copyShareLink('${m}', ${i})" title="复制仅含题目与选项的分享链接">分享此题</button>` +
-      `<button class="ghost small" onclick="copyLocateLink('${m}', ${i})" title="复制可回到题库自动定位并高亮此题的管理链接">复制定位链接</button>`
+    ? `<button class="ghost small" onclick="copyShareLink('${m}', ${i})" title="复制仅含题目与选项的分享链接">分享此题</button>`
     : '';
   const stemBtns = `<span class="code-tools">
       <button class="ghost small" onclick="copyCode('${m}', ${i}, 'stem')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制题干源码'}">复制代码</button>
@@ -2210,25 +2190,6 @@ function copyShareLink(m, i) {
       document.body.removeChild(ta);
       log(ok ? '已复制分享链接（无需登录，仅含题目与选项）' : '复制失败，请手动复制');
     }
-  })();
-}
-
-// NCEE v60：复制管理员定位链接（打开后直达题库并高亮该题，分享视图不受影响）
-function copyLocateLink(m, i) {
-  const d = STORE[m][i];
-  if (!d || !d.id) { alert('该题尚未入库，无法定位'); return; }
-  const url = location.origin + location.pathname + '?tab=lib&focus=' + encodeURIComponent(d.id);
-  (async () => {
-    let ok = false;
-    try { await navigator.clipboard.writeText(url); ok = true; } catch (_) {}
-    if (!ok) {
-      const ta = document.createElement('textarea');
-      ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select();
-      ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    log(ok ? '已复制定位链接（打开后自动定位到此题）' : '复制失败，请手动复制链接');
   })();
 }
 
@@ -3527,6 +3488,89 @@ async function saveAll() {
 }
 
 // ---------- 题库 ----------
+// ===== NCEE v61：题库内容搜索（题干 / 选项 / 答案 / 题号 / 知识点） =====
+const LIB_SEARCH_SYM = {
+  '≥':' geq ', '≤':' leq ', '≠':' neq ', '≈':' approx ', '×':' times ', '÷':' div ',
+  '±':' pm ', '∞':' infty ', 'π':' pi ', 'α':' alpha ', 'β':' beta ', 'γ':' gamma ',
+  'θ':' theta ', 'λ':' lambda ', 'μ':' mu ', 'ω':' omega ', 'Δ':' delta ', 'Σ':' sigma ',
+  '∠':' angle ', '△':' triangle ', '⊥':' perp ', '∥':' parallel ', '∈':' in ', '√':' sqrt ',
+  '→':' to ', '⇒':' Rightarrow ', '−':' - ', '–':' - ', '—':' - ', '\u00a0':' '
+};
+const LIB_SEARCH_KEEP_CMD = /^\\(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|log|ln|lg|lim|max|min|sup|inf|sqrt|abs|vec|alpha|beta|gamma|delta|theta|lambda|mu|pi|omega|infty|angle|triangle|parallel|perp|geq|leq|neq|approx|times|div|pm|to|cdot|in|notin|subset|supset|cup|cap|forall|exists|sum|int|binom|mod|gcd|lcm)$/;
+let libSearchTimer = null;
+let libSearchLoadedAll = false;
+function libSearchText() { const el = $('#libSearch'); return el ? String(el.value || '').trim() : ''; }
+function normalizeLibSearch(v) {
+  let t = String(v == null ? '' : v);
+  t = t.replace(/<[^>]*>/g, ' ');
+  t = t.replace(/[≥≤≠≈×÷±∞παβγθλμωΔΣ∠△⊥∥∈√→⇒−–—\u00a0]/g, c => LIB_SEARCH_SYM[c] || ' ');
+  t = t.replace(/\\[a-zA-Z]+/g, m => LIB_SEARCH_KEEP_CMD.test(m) ? ' ' + m.slice(1) + ' ' : ' ');
+  return t.replace(/[{}$\\^_~]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function libSearchContent(d) {
+  const parts = [d.stem, d.choices, d.answer_text, d.answer_mc];
+  if (d.knowledgePoint && d.knowledgePoint.name) parts.push(d.knowledgePoint.name);
+  if (d.knowledgePointName) parts.push(d.knowledgePointName);
+  if (d.fileName) parts.push(d.fileName);
+  return normalizeLibSearch(parts.map(x =>
+    Array.isArray(x) ? x.join(' ') : (x && typeof x === 'object' ? JSON.stringify(x) : x)
+  ).join(' '));
+}
+function libSearchNumber(d) {
+  const parts = [];
+  if (d.number) parts.push('题号 ' + d.number + ' 第' + d.number + '题');
+  if (d.ordinal) parts.push('第 ' + d.ordinal + ' 题 第' + d.ordinal + '题');
+  return normalizeLibSearch(parts.join(' '));
+}
+function libSearchTerms(kw) {
+  return String(kw || '').toLowerCase().split(/\s+/).map(t => normalizeLibSearch(t)).filter(Boolean);
+}
+function libSearchMatch(d, terms) {
+  if (!terms.length) return true;
+  const content = libSearchContent(d);
+  if (terms.every(t => content.includes(t))) return true;
+  // 纯编号查询（如 12 / #12 / 第12题 / 题号 5）才匹配题号字段，避免内容里的数字误命中
+  const kw = terms.join(' ');
+  if (/^(?:#|第)?\d+(?:题)?$/.test(kw.replace(/\s+/g, '')) || /^题号\s*\d+$/.test(kw)) {
+    const num = libSearchNumber(d);
+    return terms.every(t => num.includes(t));
+  }
+  return false;
+}
+function libVisibleIndices() {
+  const kw = libSearchText(), terms = libSearchTerms(kw);
+  const out = [];
+  STORE.lib.forEach((d, i) => { if (!terms.length || libSearchMatch(d, terms)) out.push(i); });
+  return out;
+}
+function updateLibSearchInfo(count) {
+  const info = $('#libSearchInfo'), clr = $('#libSearchClear');
+  const kw = libSearchText();
+  if (info) info.textContent = kw ? '匹配 ' + count + ' / ' + STORE.lib.length + ' 题' : '';
+  if (clr) clr.style.display = kw ? '' : 'none';
+}
+function onLibSearchInput() {
+  clearTimeout(libSearchTimer);
+  libSearchTimer = setTimeout(applyLibSearch, 180);
+}
+async function applyLibSearch() {
+  clearTimeout(libSearchTimer);
+  if (libSearchText() && !libSearchLoadedAll) {
+    try {
+      const { questions, sourceFiles } = await call('listQuestions', { ...libParams(true), limit: 1000 });
+      STORE.lib = questions || [];
+      libSearchLoadedAll = true;
+      if (sourceFiles) fillPdfFileSelect(sourceFiles);
+      if (typeof onLibSelChange === 'function') onLibSelChange();
+    } catch (e) { /* 保留当前缓存继续本地搜索 */ }
+  }
+  renderListKeepScroll('lib');
+}
+function clearLibSearch() {
+  const el = $('#libSearch'); if (el) el.value = '';
+  clearTimeout(libSearchTimer);
+  renderListKeepScroll('lib');
+}
 // ===== NCEE v51：题库难度星级筛选 =====
 function libDifficultyValue() { const el = $('#libDifficulty'); return el ? el.value : ''; }
 function libDifficultyActive() { return !!libDifficultyValue(); }
@@ -3559,10 +3603,11 @@ function libParams(includeFile = true) {
 }
 
 async function loadLibrary() {
-  const params = libParams(true);
+  const params = { ...libParams(true), limit: libSearchText() ? 1000 : 200 };
   try {
     const { questions, sourceFiles } = await call('listQuestions', params);
     STORE.lib = questions;
+    libSearchLoadedAll = !!libSearchText();
     if (sourceFiles) fillPdfFileSelect(sourceFiles);
     await loadKnowledgePoints();
     renderList('lib');
