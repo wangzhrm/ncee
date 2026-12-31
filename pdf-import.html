@@ -7,7 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <title>NCEE 高考数学 题库</title>
-<!-- NCEE v64 -->
+<!-- NCEE v65 -->
 <script>
   window.NCEE_SHARE_MODE = /[?&]share=/.test(location.search);
   window.NCEE_SHARE_ID = window.NCEE_SHARE_MODE
@@ -431,7 +431,7 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
       <label><input type="radio" name="rrType" value="blank" onchange="rrUpdateType()">填空题</label>
       <label><input type="radio" name="rrType" value="solution" onchange="rrUpdateType()">解答题</label>
     </div>
-    <label id="rrBoxHint">② 窗口先显示本题读取区域，位置有误直接拖动调整；补充未读取区域请翻页后点「＋ 增加…框选」</label>
+    <label id="rrBoxHint">② 窗口先显示本题读取区域，位置有误直接拖动调整；补充未读取区域或纠正答案请翻页后点「＋ 增加题目 / 选项 / 图片 / 答案框选」</label>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0">
       <button class="ghost small" id="rrPrev2" onclick="rrStepPage(-2)">« 前2页</button>
       <button class="ghost small" id="rrPrev1" onclick="rrStepPage(-1)">‹ 上一页</button>
@@ -447,13 +447,12 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
       <button class="ghost small rr-mode-btn active" data-mode="stem" onclick="rrAddBox('stem')">＋ 增加题目框选</button>
       <button class="ghost small rr-mode-btn" data-mode="choices" id="rrChoicesBtn" onclick="rrAddBox('choices')">＋ 增加选项框选</button>
       <button class="ghost small rr-mode-btn" data-mode="figure" onclick="rrAddBox('figure')">＋ 增加图片框选</button>
+      <button class="ghost small rr-mode-btn" data-mode="answer" id="rrAnswerBtn" onclick="rrAddBox('answer')" title="重新框选答案/解析区域，可纠正识别错误的答案">＋ 增加答案框选</button>
+      <label id="rrAnswerReplaceWrap" class="muted" style="font-size:12px;display:none;align-items:center;gap:4px" title="勾选时用答案框识别结果替换原答案，取消则追加"><input type="checkbox" id="rrAnswerReplace" checked> 覆盖原答案</label>
       <button class="ghost small" onclick="rrClearCurrentBoxes()">清空本类</button>
       <button class="ghost small" id="rrFinishEditBtn" onclick="rrFinishEdit()" title="结束对已有框的位置调整">完成调整</button>
     </div>
     <div id="rrBoxList" style="display:block;margin:6px 0"></div>
-    <div class="row" style="margin:0 0 6px;gap:8px">
-      <button class="ghost small" id="rrAnswerBtn" onclick="rrAddBox('answer')" title="可选：只识别答案与解析，不改题干、选项、图片">＋ 增加答案框选（可选）</button>
-    </div>
     <div id="rrStage" style="position:relative;display:inline-block;max-width:100%;overflow:auto;background:#f1f5f9">
       <img id="rrImg" style="display:block;max-width:100%">
       <div id="rrSavedBoxes"></div>
@@ -2327,7 +2326,7 @@ function rrUpdateType(){
   rrSyncChoiceButton();
   if(!hint) return;
   const label={single:'单选题',multiple:'多选题',blank:'填空题',solution:'解答题'}[t]||'单选题';
-  hint.textContent='② 当前题型：'+label+' → 拖动绿色框调整已读取区域；补充未读取区域请翻页后点「＋ 增加题目 / 选项 / 图片框选」，识别按清单顺序只追加所选部分';
+  hint.textContent='② 当前题型：'+label+' → 拖动绿色框调整已读取区域；补充未读取区域或纠正答案请翻页后点「＋ 增加题目 / 选项 / 图片 / 答案框选」，识别按清单顺序处理所选部分';
 }
 function rrFindPageSrc(d, m){
   if(m==='draft' && d._pageDataUrl) return d._pageDataUrl;
@@ -2349,10 +2348,12 @@ function rrSetMode(mode){
   rrDrawBoxes(); rrRenderBoxList();
 }
 function rrRenderBoxList(){
+  const rw=document.querySelector('#rrAnswerReplaceWrap');
+  if(rw) rw.style.display=(RR.boxes && RR.boxes.answer && RR.boxes.answer.length) ? 'inline-flex' : 'none';
   const el=document.querySelector('#rrBoxList'); if(!el) return;
   const entries=rrOrderedEntries();
   if(!entries.length){
-    el.innerHTML='<span class="muted">尚未加入框选：点「＋ 增加题目 / 选项 / 图片框选」新增，可跨页多次追加</span>';
+    el.innerHTML='<span class="muted">尚未加入框选：点「＋ 增加题目 / 选项 / 图片 / 答案框选」新增，可跨页多次追加</span>';
     return;
   }
   const rows=entries.map((e,i)=>{
@@ -2679,7 +2680,7 @@ async function rrRecognize(){
       else groups.push({ kind: e.kind, items: [e.box] });
     }
     if (!groups.length) {
-      msg.style.color='#c33'; msg.textContent='请先拖动绿色框，再点「＋ 增加题目 / 选项 / 图片框选」'; return;
+      msg.style.color='#c33'; msg.textContent='请先拖动绿色框，再点「＋ 增加题目 / 选项 / 图片 / 答案框选」'; return;
     }
     const questionType=rrSelType(), parts=[];
     for (const g of groups) {
@@ -2713,14 +2714,23 @@ async function rrRecognize(){
         const images=await Promise.all(items.map(b=>cropFigureFromBase64(b.url,b.bbox)));
         const res=await call('parsePage',{ mode:'reRecognizePart', part:'answer', images, questionType });
         const at=String((res&&res.answer_text)||'').trim();
-        if(at){
-          d.answer_text=d.answer_text && String(d.answer_text).trim()
-            ? String(d.answer_text).trim()+'\n'+at : at;
-          d.answer_source='ai';
-        }
         const am=res&&res.answer_mc;
-        if(am && !d.answer_mc) d.answer_mc=am;
-        parts.push('答案追加');
+        // NCEE v65：答案框选用于纠正识别错误的答案，默认直接覆盖原答案与答案字母
+        const repEl=document.querySelector('#rrAnswerReplace');
+        const replace=!repEl || repEl.checked;
+        if(replace){
+          if(at){ d.answer_text=at; d.answer_source='ai'; }
+          if(am){ d.answer_mc=am; if(rrIsChoiceType(questionType)) d.answer_source='ai'; }
+          parts.push((at||am) ? '答案已覆盖' : '答案识别为空，保留原答案');
+        } else {
+          if(at){
+            d.answer_text=d.answer_text && String(d.answer_text).trim()
+              ? String(d.answer_text).trim()+'\n'+at : at;
+            d.answer_source='ai';
+          }
+          if(am && !d.answer_mc) d.answer_mc=am;
+          parts.push('答案追加');
+        }
         pushCorr('answer', items.map(b=>b.bbox), corrBefore.answer_text, at);
       }
     }
