@@ -222,7 +222,10 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
   .rr-box.rr-mode-figure{border-color:#d97706;background:rgba(217,119,6,.10)}
   .rr-box.rr-mode-figure .rr-tag{background:#d97706}
   .rr-box.rr-mode-figure .fh{border-color:#d97706}
-  .rr-saved-box{position:absolute;border:2px dashed #16a34a;background:rgba(22,163,74,.06);box-sizing:border-box;pointer-events:none}
+  .rr-saved-box{position:absolute;border:2px dashed #16a34a;background:rgba(22,163,74,.06);box-sizing:border-box;pointer-events:auto;cursor:pointer}
+  .rr-saved-box.rr-saved-editing{display:none}
+  .rr-order-head{font-size:12px;color:var(--muted-foreground);margin-bottom:5px}
+  .rr-order-row{cursor:pointer}
   .rr-saved-box.rr-saved-answer{border-color:#2563eb;background:rgba(37,99,235,.06)}
   .rr-saved-box.rr-saved-figure{border-color:#d97706;background:rgba(217,119,6,.06)}
   .rr-saved-box span{position:absolute;top:-16px;left:-2px;font-size:10px;color:#fff;background:#16a34a;padding:0 5px;border-radius:3px;white-space:nowrap}
@@ -248,7 +251,6 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
   background:#dc2626;color:#fff;border:2px solid #fff;font-size:15px;font-weight:700;line-height:18px;
   text-align:center;padding:0;cursor:pointer;z-index:5;box-shadow:0 1px 4px #0004}
 .rr-del-x:hover{background:#b91c1c}
-.rr-saved-box{pointer-events:none}
 .rr-saved-box .rr-del-x{right:-9px;top:-9px;width:18px;height:18px;font-size:13px;line-height:14px;pointer-events:auto}
 
 </style>
@@ -430,15 +432,16 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
       <button class="ghost small rr-mode-btn" data-mode="choices" id="rrChoicesBtn" onclick="rrAddBox('choices')">＋ 增加选项框选</button>
       <button class="ghost small rr-mode-btn" data-mode="figure" onclick="rrAddBox('figure')">＋ 增加图片框选</button>
       <button class="ghost small" onclick="rrClearCurrentBoxes()">清空本类</button>
+      <button class="ghost small" id="rrFinishEditBtn" onclick="rrFinishEdit()" title="结束对已有框的位置调整">完成调整</button>
     </div>
-    <div id="rrBoxList" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"></div>
+    <div id="rrBoxList" style="display:block;margin:6px 0"></div>
     <div class="row" style="margin:0 0 6px;gap:8px">
       <button class="ghost small" id="rrAnswerBtn" onclick="rrAddBox('answer')" title="可选：只识别答案与解析，不改题干、选项、图片">＋ 增加答案框选（可选）</button>
     </div>
     <div id="rrStage" style="position:relative;display:inline-block;max-width:100%;overflow:auto;background:#f1f5f9">
       <img id="rrImg" style="display:block;max-width:100%">
       <div id="rrSavedBoxes"></div>
-      <div id="rrBoxActive" class="rr-box"><span class="rr-tag" id="rrActiveTag">当前框：题干</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i><button class="rr-del-x" type="button" title="删除这个框选框" onpointerdown="event.stopPropagation();event.preventDefault()" onclick="rrDeleteActiveBox()">×</button></div>
+      <div id="rrBoxActive" class="rr-box"><span class="rr-tag" id="rrActiveTag">当前框：题目</span><i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i><button class="rr-del-x" type="button" title="删除这个框选框" onpointerdown="event.stopPropagation();event.preventDefault()" onclick="rrDeleteActiveBox()">×</button></div>
     </div>
     <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
       <button class="primary" onclick="rrRecognize()">识别并追加到题目</button>
@@ -2176,15 +2179,92 @@ function copyShareLink(m, i) {
 // ===== NCEE v46：按页存档浏览 + 跨页多次框选重新识别 =====
 const RR = { m:null, i:null, kind:null, mode:'stem',
   pages:[], currentPage:null, boxes:{stem:[],choices:[],figure:[],answer:[]},
-  activeBox:[80,60,920,480], customSrc:'' };
+  activeBox:[80,60,920,480], customSrc:'',
+  order:[], editingUid:null, pageDraft:{}, uidSeq:0 };
 const RR_MODE_LABEL = { stem:'题目', choices:'选项', figure:'图片', answer:'答案' };
+// ===== NCEE v58：全局编号清单 + 每页独立活动框 + 已加入框可直接调整 =====
+function rrEsc(x){ return typeof esc==='function' ? esc(x) : String(x==null?'':x).replace(/[&<>]/g,function(c){return c==='&'?'&amp;':c==='<'?'&lt;':'&gt;';}); }
+function rrNewUid(){ return 'rrb' + (++RR.uidSeq) + '_' + Date.now().toString(36); }
+function rrDefaultBox(){ return [80,60,920,480]; }
+function rrDraftBoxForPage(){
+  const key=String(RR.currentPage);
+  if(!RR.pageDraft) RR.pageDraft={};
+  if(!RR.pageDraft[key]) RR.pageDraft[key]=rrDefaultBox();
+  return RR.pageDraft[key].slice();
+}
+// 全局顺序以 RR.order 为准；若外部直接改了 RR.boxes，自动补登，保证编号连续
+function rrOrderedEntries(){
+  if(!RR.order) RR.order=[];
+  const out=[], seen=new Set();
+  for(const e of RR.order){
+    const arr=RR.boxes[e.kind]||[];
+    const b=arr.find(x=>x.uid===e.uid);
+    if(b && !seen.has(e.uid)){ seen.add(e.uid); out.push({kind:e.kind, uid:e.uid, box:b, no:out.length+1}); }
+  }
+  for(const k of ['stem','choices','figure','answer']){
+    (RR.boxes[k]||[]).forEach(b=>{
+      if(!b.uid) b.uid=rrNewUid();
+      if(!seen.has(b.uid)){ seen.add(b.uid); RR.order.push({uid:b.uid,kind:k}); out.push({kind:k,uid:b.uid,box:b,no:out.length+1}); }
+    });
+  }
+  RR.order=RR.order.filter(e=>seen.has(e.uid));
+  return out;
+}
+function rrMoveBox(uid, delta){
+  const entries=rrOrderedEntries();
+  const i=entries.findIndex(e=>e.uid===uid), j=i+delta;
+  if(i<0||j<0||j>=entries.length) return;
+  const item=RR.order.splice(i,1)[0]; RR.order.splice(j,0,item);
+  rrDrawBoxes(); rrRenderBoxList();
+  const st=document.querySelector('#rrPageState');
+  if(st) st.textContent='已把 #'+(i+1)+' 调整到 #'+(j+1)+'，识别时将按新编号顺序处理';
+}
+function rrJumpBox(uid){
+  const e=rrOrderedEntries().find(x=>x.uid===uid); if(!e) return;
+  rrLoadPage(e.box.pageNo); rrSelectBox(uid);
+}
+function rrRemoveBoxByUid(uid){
+  const e=rrOrderedEntries().find(x=>x.uid===uid); if(!e) return;
+  if(RR.editingUid===uid) RR.editingUid=null;
+  const arr=RR.boxes[e.kind]||[], idx=arr.findIndex(x=>x.uid===uid);
+  if(idx>=0) arr.splice(idx,1);
+  RR.order=(RR.order||[]).filter(x=>x.uid!==uid);
+  rrDrawBoxes(); rrRenderBoxList();
+  const st=document.querySelector('#rrPageState');
+  if(st) st.textContent='已移除 #'+e.no+' '+RR_MODE_LABEL[e.kind]+'框，后续编号已自动重排';
+}
+function rrFinishEdit(){
+  if(!RR.editingUid) return;
+  const e=rrOrderedEntries().find(x=>x.uid===RR.editingUid);
+  if(e) e.box.bbox=RR.activeBox.slice();
+  RR.editingUid=null; RR.activeBoxHidden=true;
+  rrDrawBoxes(); rrRenderBoxList();
+}
+function rrSelectBox(uid){
+  const e=rrOrderedEntries().find(x=>x.uid===uid); if(!e) return;
+  rrFinishEdit();
+  RR.editingUid=uid; RR.mode=e.kind;
+  RR.activeBox=e.box.bbox.slice(); RR.activeBoxHidden=false;
+  rrSetMode(e.kind); rrDrawBoxes(); rrRenderBoxList();
+  const st=document.querySelector('#rrPageState');
+  if(st) st.textContent='正在调整 #'+e.no+' '+RR_MODE_LABEL[e.kind]+'（第'+e.box.pageLabel+'页）：直接拖动绿色框即可，点「完成调整」结束';
+}
+function rrShowDraftBox(){
+  if(RR.editingUid) rrFinishEdit();
+  RR.editingUid=null; RR.activeBox=rrDraftBoxForPage(); RR.activeBoxHidden=false;
+  rrDrawBoxes();
+}
 function rrIsChoiceType(t){ return ['single','multiple'].includes(t || rrSelType()); }
 // NCEE v53：选项框选只对单选 / 多选题开放；切到填空 / 解答时自动移除已有选项框
 function rrSyncChoiceButton(){
   const btn=document.querySelector('#rrChoicesBtn');
   if(btn) btn.hidden = !rrIsChoiceType();
   if(!rrIsChoiceType() && RR.boxes.choices.length){
-    RR.boxes.choices=[]; rrDrawBoxes(); rrRenderBoxList();
+    const removed=new Set(RR.boxes.choices.map(b=>b.uid));
+    RR.boxes.choices=[];
+    RR.order=(RR.order||[]).filter(e=>!removed.has(e.uid));
+    if(RR.editingUid && removed.has(RR.editingUid)) RR.editingUid=null;
+    rrDrawBoxes(); rrRenderBoxList();
   }
 }
 function rrSelType(){ const el=document.querySelector('#rrModal input[name="rrType"]:checked'); return el ? el.value : 'single'; }
@@ -2208,10 +2288,10 @@ function rrCurrentSrc(){
 }
 function rrSetMode(mode){
   RR.mode=mode;
-  RR.activeBoxHidden=false;
   document.querySelectorAll('#rrModeRow .rr-mode-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===mode));
   const tag=document.querySelector('#rrActiveTag');
-  if(tag) tag.textContent='当前框：'+(RR_MODE_LABEL[mode]||'题目');
+  const ed=RR.editingUid ? rrOrderedEntries().find(e=>e.uid===RR.editingUid) : null;
+  if(tag) tag.textContent = ed ? ('调整 #'+ed.no+' '+(RR_MODE_LABEL[ed.kind]||'题目')) : ('当前框：'+(RR_MODE_LABEL[mode]||'题目'));
   rrDrawBoxes(); rrRenderBoxList();
 }
 // NCEE v53：三个「增加…框选」按钮一步完成「选类别 + 把当前框加入该类」，只追加不覆盖
@@ -2219,54 +2299,86 @@ function rrAddBox(mode){
   if(mode==='choices' && !rrIsChoiceType()){
     alert('只有单项选择题和多项选择题才有选项'); return;
   }
-  // v56：rrSetMode 会重置 activeBoxHidden，先快照原状态，避免隐藏时点增加按钮误提交默认大框
-  const wasHidden=RR.activeBoxHidden;
-  rrSetMode(mode);
-  if(wasHidden){
-    RR.activeBoxHidden=false;
-    rrDrawBoxes();
+  // v58：不复用上一页坐标；编辑态或活动框隐藏时先显示本页独立新框，再点一次才加入
+  if(RR.editingUid || RR.activeBoxHidden){
+    rrSetMode(mode); rrShowDraftBox();
     const st=document.querySelector('#rrPageState');
-    if(st) st.textContent='已显示「'+(RR_MODE_LABEL[mode]||'题目')+'」绿色框选框，拖动调整后再点「＋ 增加…框选」，或直接点「识别并追加到题目」';
+    if(st) st.textContent='已显示本页「'+(RR_MODE_LABEL[mode]||'题目')+'」新框（不与其它页共用坐标），拖动调整后再点「＋ 增加…框选」';
     return;
   }
+  rrSetMode(mode);
   rrCommitActiveBox();
 }
 function rrRenderBoxList(){
   const el=document.querySelector('#rrBoxList'); if(!el) return;
-  const chips=[];
-  for(const k of ['stem','choices','figure','answer']){
-    RR.boxes[k].forEach((b,idx)=>{
-      chips.push('<span class="rr-chip rr-chip-'+k+'">'+RR_MODE_LABEL[k]+' · 第'+b.pageLabel+'页 #'+(idx+1)+
-        ' <a href="javascript:void(0)" onclick="rrRemoveBox(\''+k+'\','+idx+')" title="移除">×</a></span>');
-    });
+  const entries=rrOrderedEntries();
+  if(!entries.length){
+    el.innerHTML='<span class="muted">尚未加入框选：拖动绿色框后点「＋ 增加题目 / 选项 / 图片框选」，可跨页多次追加</span>';
+    return;
   }
-  el.innerHTML=chips.length ? chips.join('') : '<span class="muted">尚未加入框选：拖动绿色框后点「＋ 加入框选」，可翻页后继续加入</span>';
+  const rows=entries.map((e,i)=>{
+    const ed=RR.editingUid===e.uid;
+    return '<span class="rr-chip rr-chip-'+e.kind+' rr-order-row" data-rr-uid="'+rrEsc(e.uid)+'"'+(ed?' style="outline:2px solid #16a34a"':'')+'>'+
+      '<b>#'+(i+1)+'</b> '+RR_MODE_LABEL[e.kind]+' · 第'+rrEsc(e.box.pageLabel)+'页 '+
+      '<a href="javascript:void(0)" onclick="rrJumpBox(\''+rrEsc(e.uid)+'\')" title="跳到该页并调整此框">定位</a>'+
+      '<a href="javascript:void(0)" onclick="rrMoveBox(\''+rrEsc(e.uid)+'\',-1)" title="前移一位"'+(i===0?' style="opacity:.35"':'')+'>↑</a>'+
+      '<a href="javascript:void(0)" onclick="rrMoveBox(\''+rrEsc(e.uid)+'\',1)" title="后移一位"'+(i===entries.length-1?' style="opacity:.35"':'')+'>↓</a>'+
+      '<a href="javascript:void(0)" onclick="rrRemoveBoxByUid(\''+rrEsc(e.uid)+'\')" title="移除">×</a></span>';
+  }).join('');
+  el.innerHTML='<div class="rr-order-head">本次框选清单（共 '+entries.length+' 块，跨页统一 #1 → #'+entries.length+'，识别按此顺序执行；点「定位」可跳到该页调整）</div>'+
+    '<div style="display:flex;gap:6px;flex-wrap:wrap">'+rows+'</div>';
 }
 function rrDeleteActiveBox(){
+  if(RR.editingUid){ rrRemoveBoxByUid(RR.editingUid); return; }
   RR.activeBoxHidden=true;
+  if(RR.pageDraft) RR.pageDraft[String(RR.currentPage)]=null;
   const box=document.querySelector('#rrBoxActive'); if(box) box.style.display='none';
   const st=document.querySelector('#rrPageState');
-  if(st) st.textContent='已删除当前框选框；可拖动新框或翻页后重新框选';
+  if(st) st.textContent='已删除当前框选框；点「＋ 增加…框选」显示本页新框';
 }
 function rrCommitActiveBox(){
-  if(RR.activeBoxHidden){ alert('当前框选框已删除，请先在图上重新框选'); return; }
+  if(RR.activeBoxHidden && !RR.editingUid){ alert('当前框选框已删除，请先在图上重新框选'); return; }
   const img=document.querySelector('#rrImg');
   if(!img || !img.naturalWidth){ alert('请先载入页图'); return; }
+  // v58：编辑已有框时只更新坐标，绝不新增一块
+  if(RR.editingUid){
+    const e=rrOrderedEntries().find(x=>x.uid===RR.editingUid);
+    if(e) e.box.bbox=RR.activeBox.slice();
+    RR.editingUid=null; RR.activeBoxHidden=true;
+    rrDrawBoxes(); rrRenderBoxList();
+    const st=document.querySelector('#rrPageState');
+    if(st) st.textContent='已更新 #'+(e?e.no:'')+' 的位置；可继续点「＋ 增加…框选」新增下一块';
+    return;
+  }
   const p=rrCurrentPage();
-  RR.boxes[RR.mode].push({
-    pageNo:p?p.pageNo:RR.currentPage, pageLabel:p?p.pageNo:'自定义',
-    url:rrCurrentSrc(), bbox:RR.activeBox.slice()
-  });
+  const uid=rrNewUid();
+  const rec={ uid, pageNo:p?p.pageNo:RR.currentPage, pageLabel:p?p.pageNo:'自定义',
+    url:rrCurrentSrc(), bbox:RR.activeBox.slice() };
+  RR.boxes[RR.mode].push(rec);
+  if(!RR.order) RR.order=[];
+  RR.order.push({ uid, kind:RR.mode });
   RR.activeBoxHidden=true;
+  if(RR.pageDraft) RR.pageDraft[String(RR.currentPage)]=null;
   rrDrawBoxes(); rrRenderBoxList();
   const st=document.querySelector('#rrPageState');
-  if(st) st.textContent='已加入「'+(RR_MODE_LABEL[RR.mode]||'题目')+'」框选第 '+RR.boxes[RR.mode].length+' 块；在图上重新拖动可再框一块，或直接点「识别并追加到题目」';
+  if(st) st.textContent='已加入「'+(RR_MODE_LABEL[RR.mode]||'题目')+'」框选 #'+rrOrderedEntries().length+
+    '（第'+rec.pageLabel+'页）；可点「＋ 增加…框选」继续跨页追加，或直接点「识别并追加到题目」';
 }
 function rrRemoveBox(kind, idx){
   if(!RR.boxes[kind] || !RR.boxes[kind][idx]) return;
-  RR.boxes[kind].splice(idx,1); rrDrawBoxes(); rrRenderBoxList();
+  const b=RR.boxes[kind][idx];
+  RR.boxes[kind].splice(idx,1);
+  RR.order=(RR.order||[]).filter(e=>e.uid!==b.uid);
+  if(RR.editingUid===b.uid) RR.editingUid=null;
+  rrDrawBoxes(); rrRenderBoxList();
 }
-function rrClearCurrentBoxes(){ RR.boxes[RR.mode]=[]; rrDrawBoxes(); rrRenderBoxList(); }
+function rrClearCurrentBoxes(){
+  const removed=new Set((RR.boxes[RR.mode]||[]).map(b=>b.uid));
+  RR.boxes[RR.mode]=[];
+  RR.order=(RR.order||[]).filter(e=>!removed.has(e.uid));
+  if(RR.editingUid && removed.has(RR.editingUid)) RR.editingUid=null;
+  rrDrawBoxes(); rrRenderBoxList();
+}
 function rrRenderPageSelect(){
   const sel=document.querySelector('#rrPageSel'); if(!sel) return;
   sel.innerHTML=RR.pages.map(p=>'<option value="'+esc(p.pageNo)+'">第 '+esc(p.pageNo)+' 页'+(p.url?'':'（无存档）')+'</option>').join('');
@@ -2291,14 +2403,21 @@ function rrRenderPageNav(){
 }
 function rrLoadPage(pageNo){
   const p=RR.pages.find(x=>String(x.pageNo)===String(pageNo)); if(!p) return;
+  // v58：不把当前页活动框坐标带到新页；编辑中的已有框先写回
+  if(RR.editingUid) rrFinishEdit();
+  else if(!RR.activeBoxHidden && RR.activeBox){
+    if(!RR.pageDraft) RR.pageDraft={};
+    RR.pageDraft[String(RR.currentPage)]=RR.activeBox.slice();
+  }
   RR.currentPage=p.pageNo; RR.customSrc='';
+  RR.activeBox=rrDraftBoxForPage(); RR.activeBoxHidden=false;
   const img=document.querySelector('#rrImg'); img.crossOrigin='anonymous';
   const state=document.querySelector('#rrPageState');
   img.onload=()=>{ rrDrawBoxes(); if(state) state.textContent='第 '+p.pageNo+' 页已载入，可拖动框选并加入列表'; };
   img.onerror=()=>{ if(state) state.textContent='第 '+p.pageNo+' 页加载失败'; };
   if(p.url) img.src=p.url;
   else img.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-  rrRenderPageSelect(); rrRenderBoxList();
+  rrRenderPageSelect(); rrRenderBoxList(); rrDrawBoxes();
   if(state) state.textContent = p.url
     ? ('正在载入第 '+p.pageNo+' 页…')
     : ('第 '+p.pageNo+' 页无存档图，请点「载入本地整页图」选择本题页及前后页');
@@ -2356,6 +2475,7 @@ async function openRerecogModal(){
   const d=STORE[codeCtx.m][codeCtx.i];
   RR.m=codeCtx.m; RR.i=codeCtx.i; RR.kind=codeCtx.kind;
   RR.boxes={stem:[],choices:[],figure:[],answer:[]}; RR.activeBox=[80,60,920,480]; RR.activeBoxHidden=false; RR.customSrc='';
+  RR.order=[]; RR.editingUid=null; RR.pageDraft={}; RR.uidSeq=0;
   const t=['single','multiple','blank','solution'].includes(d.examPart)?d.examPart:(isNceeMc(d)?'single':'solution');
   const radio=document.querySelector('#rrModal input[name="rrType"][value="'+t+'"]');
   if(radio) radio.checked=true;
@@ -2385,19 +2505,23 @@ function rrDrawBoxes(){
   const img=document.querySelector('#rrImg'); if(!img||!img.naturalWidth) return;
   const w=img.clientWidth||1,h=img.clientHeight||1;
   const box=document.querySelector('#rrBoxActive'); if(!box) return;
-  box.className='rr-box rr-mode-'+RR.mode;
+  const entries=rrOrderedEntries();
+  const ed=RR.editingUid ? entries.find(e=>e.uid===RR.editingUid) : null;
+  box.className='rr-box rr-mode-'+(ed?ed.kind:RR.mode);
   box.style.display=RR.activeBoxHidden?'none':'block';
+  const tag=document.querySelector('#rrActiveTag');
+  if(tag) tag.textContent = ed ? ('调整 #'+ed.no+' '+(RR_MODE_LABEL[ed.kind]||'题目'))
+    : ('当前框：'+(RR_MODE_LABEL[RR.mode]||'题目'));
   box.style.left=(RR.activeBox[0]/1000*w)+'px'; box.style.top=(RR.activeBox[1]/1000*h)+'px';
   box.style.width=((RR.activeBox[2]-RR.activeBox[0])/1000*w)+'px';
   box.style.height=((RR.activeBox[3]-RR.activeBox[1])/1000*h)+'px';
   const host=document.querySelector('#rrSavedBoxes'); if(!host) return;
   const p=rrCurrentPage();
-  host.innerHTML=RR.boxes[RR.mode]
-    .map((b,idx)=>({b,idx}))
-    .filter(x=>String(x.b.pageNo)===String(p&&p.pageNo))
-    .map(({b,idx})=>{
-      const [x1,y1,x2,y2]=b.bbox;
-      return '<div class="rr-saved-box rr-saved-'+RR.mode+'" style="left:'+(x1/1000*w)+'px;top:'+(y1/1000*h)+'px;width:'+((x2-x1)/1000*w)+'px;height:'+((y2-y1)/1000*h)+'px"><span>'+RR_MODE_LABEL[RR.mode]+' #'+(idx+1)+'</span><button class="rr-del-x" type="button" title="删除这个框选框" onclick="rrRemoveBox(\''+RR.mode+'\','+idx+')">×</button></div>';
+  host.innerHTML=entries
+    .filter(x=>String(x.box.pageNo)===String(p&&p.pageNo) && x.uid!==RR.editingUid)
+    .map(x=>{
+      const [x1,y1,x2,y2]=x.box.bbox;
+      return '<div class="rr-saved-box rr-saved-'+x.kind+'" data-rr-uid="'+rrEsc(x.uid)+'" onclick="rrSelectBox(\''+rrEsc(x.uid)+'\')" title="点击选中并拖动调整此框" style="left:'+(x1/1000*w)+'px;top:'+(y1/1000*h)+'px;width:'+((x2-x1)/1000*w)+'px;height:'+((y2-y1)/1000*h)+'px"><span>#'+x.no+' '+RR_MODE_LABEL[x.kind]+'</span><button class="rr-del-x" type="button" title="删除这个框选框" onpointerdown="event.stopPropagation();event.preventDefault()" onclick="event.stopPropagation();rrRemoveBoxByUid(\''+rrEsc(x.uid)+'\')">×</button></div>';
     }).join('');
 }
 function bindRRDrag(){
@@ -2426,7 +2550,15 @@ function bindRRDrag(){
     x2=Math.max(x1+10,Math.min(1000,x2)); y2=Math.max(y1+10,Math.min(1000,y2));
     RR.activeBox=[x1,y1,x2,y2]; rrDrawBoxes();
   });
-  const stop=e=>{ mode=null; try{ box.releasePointerCapture(e.pointerId); }catch(_){} };
+  const stop=e=>{
+    mode=null; try{ box.releasePointerCapture(e.pointerId); }catch(_){}
+    // v58：编辑已有框时拖动结束即写回该框，不新建、不影响其它页
+    if(RR.editingUid){
+      const en=rrOrderedEntries().find(x=>x.uid===RR.editingUid);
+      if(en) en.box.bbox=RR.activeBox.slice();
+      rrDrawBoxes(); rrRenderBoxList();
+    }
+  };
   box.addEventListener('pointerup',stop);
   box.addEventListener('pointercancel',stop);
 }
@@ -2485,55 +2617,58 @@ async function rrRecognize(){
         beforeText, afterText,
       });
     };
-    const stemItems=RR.boxes.stem.slice();
-    const choiceItems=RR.boxes.choices.slice();
-    const figItems=RR.boxes.figure.slice();
-    const ansItems=RR.boxes.answer.slice();
-    if(!stemItems.length && !choiceItems.length && !figItems.length && !ansItems.length){
+    // NCEE v58：严格按全局编号 #1 → #N 分组识别（跨页连续编号，顺序可用户调整）
+    const groups = [];
+    for (const e of rrOrderedEntries()) {
+      const last = groups[groups.length - 1];
+      if (last && last.kind === e.kind) last.items.push(e.box);
+      else groups.push({ kind: e.kind, items: [e.box] });
+    }
+    if (!groups.length) {
       msg.style.color='#c33'; msg.textContent='请先拖动绿色框，再点「＋ 增加题目 / 选项 / 图片框选」'; return;
     }
     const questionType=rrSelType(), parts=[];
-    if(figItems.length){
-      await rrAppendFigureBoxes(d, figItems);
-      parts.push('图片 +'+figItems.length);
-      pushCorr('figure', figItems.map(b=>b.bbox), 'figures='+corrBefore.figureCount,
-        JSON.stringify(figItems.map(b=>b.bbox)),
-        (corrBefore.layout && corrBefore.layout.figures && corrBefore.layout.figures.length
-          ? corrBefore.layout.figures
-          : (d.figures || []).map(f=>f.bbox).filter(Boolean)));
-    }
-    if(stemItems.length){
-      const images=await Promise.all(stemItems.map(b=>cropFigureFromBase64(b.url,b.bbox)));
-      const res=await call('parsePage',{ mode:'reRecognizePart', part:'stem', images, questionType });
-      const add=String((res&&res.stem)||'').trim();
-      if(add){
-        d.stem=d.stem && String(d.stem).trim() ? String(d.stem).trim()+'\n'+add : add;
-        parts.push('题目追加');
-        pushCorr('stem', stemItems.map(b=>b.bbox), corrBefore.stem, add);
+    for (const g of groups) {
+      const items=g.items;
+      if(g.kind==='figure'){
+        await rrAppendFigureBoxes(d, items);
+        parts.push('图片 +'+items.length);
+        pushCorr('figure', items.map(b=>b.bbox), 'figures='+corrBefore.figureCount,
+          JSON.stringify(items.map(b=>b.bbox)),
+          (corrBefore.layout && corrBefore.layout.figures && corrBefore.layout.figures.length
+            ? corrBefore.layout.figures
+            : (d.figures || []).map(f=>f.bbox).filter(Boolean)));
+      } else if(g.kind==='stem'){
+        const images=await Promise.all(items.map(b=>cropFigureFromBase64(b.url,b.bbox)));
+        const res=await call('parsePage',{ mode:'reRecognizePart', part:'stem', images, questionType });
+        const add=String((res&&res.stem)||'').trim();
+        if(add){
+          d.stem=d.stem && String(d.stem).trim() ? String(d.stem).trim()+'\n'+add : add;
+          parts.push('题目追加');
+          pushCorr('stem', items.map(b=>b.bbox), corrBefore.stem, add);
+        }
+      } else if(g.kind==='choices'){
+        if(!rrIsChoiceType(questionType)) throw new Error('只有单项选择题和多项选择题才有选项');
+        const images=await Promise.all(items.map(b=>cropFigureFromBase64(b.url,b.bbox)));
+        const res=await call('parsePage',{ mode:'reRecognizePart', part:'choices', images, questionType });
+        const merged=rrMergeChoices(d.choices, res&&res.choices);
+        d.choices=merged.choices;
+        parts.push(merged.added ? '选项补充 +'+merged.added : '选项无新增');
+        pushCorr('choices', items.map(b=>b.bbox), corrBefore.choices, JSON.stringify((res && res.choices) || []));
+      } else if(g.kind==='answer'){
+        const images=await Promise.all(items.map(b=>cropFigureFromBase64(b.url,b.bbox)));
+        const res=await call('parsePage',{ mode:'reRecognizePart', part:'answer', images, questionType });
+        const at=String((res&&res.answer_text)||'').trim();
+        if(at){
+          d.answer_text=d.answer_text && String(d.answer_text).trim()
+            ? String(d.answer_text).trim()+'\n'+at : at;
+          d.answer_source='ai';
+        }
+        const am=res&&res.answer_mc;
+        if(am && !d.answer_mc) d.answer_mc=am;
+        parts.push('答案追加');
+        pushCorr('answer', items.map(b=>b.bbox), corrBefore.answer_text, at);
       }
-    }
-    if(choiceItems.length){
-      if(!rrIsChoiceType(questionType)) throw new Error('只有单项选择题和多项选择题才有选项');
-      const images=await Promise.all(choiceItems.map(b=>cropFigureFromBase64(b.url,b.bbox)));
-      const res=await call('parsePage',{ mode:'reRecognizePart', part:'choices', images, questionType });
-      const merged=rrMergeChoices(d.choices, res&&res.choices);
-      d.choices=merged.choices;
-      parts.push(merged.added ? '选项补充 +'+merged.added : '选项无新增');
-      pushCorr('choices', choiceItems.map(b=>b.bbox), corrBefore.choices, JSON.stringify((res && res.choices) || []));
-    }
-    if(ansItems.length){
-      const images=await Promise.all(ansItems.map(b=>cropFigureFromBase64(b.url,b.bbox)));
-      const res=await call('parsePage',{ mode:'reRecognizePart', part:'answer', images, questionType });
-      const at=String((res&&res.answer_text)||'').trim();
-      if(at){
-        d.answer_text=d.answer_text && String(d.answer_text).trim()
-          ? String(d.answer_text).trim()+'\n'+at : at;
-        d.answer_source='ai';
-      }
-      const am=res&&res.answer_mc;
-      if(am && !d.answer_mc) d.answer_mc=am;
-      parts.push('答案追加');
-      pushCorr('answer', ansItems.map(b=>b.bbox), corrBefore.answer_text, at);
     }
     if(corrRecords.length){
       try { await call('recordCorrection', { records: corrRecords }); } catch(_) {}
@@ -4401,6 +4536,6 @@ async function loadCorrectionStats(){
 }
 </script>
 <!-- NCEE v56 -->
-<!-- NCEE v57 -->
+<!-- NCEE v58 -->
 </body>
 </html>
