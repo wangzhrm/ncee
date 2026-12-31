@@ -22,6 +22,8 @@
   #shareView .rendered { background: none; border: none; padding: 0; margin: 0; white-space: pre-wrap; }
   #shareView img { max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 4px; }
   #shareView .katex { font-size: 1.02em; }
+  /* NCEE v60：定位链接命中卡片高亮 */
+  .card.locate-hit { outline: 3px solid #16a34a !important; outline-offset: 2px; box-shadow: 0 0 0 6px rgba(22,163,74,.18); background: #f0fdf4 !important; }
 </style>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
 <style>
@@ -576,7 +578,7 @@ select[data-om-ch="volume"] { width: 78px; font-weight: 600; color: #166534; }
 
   // 登录前先遮住页面内容，避免未授权时闪现数据
   const style = document.createElement('style');
-  style.textContent = 'html.admin-locked header, html.admin-locked main { visibility: hidden !important; }';
+  style.textContent = 'html.admin-locked header, html.admin-locked main { display: none !important; }';
   document.head.appendChild(style);
   document.documentElement.classList.add('admin-locked');
 
@@ -962,6 +964,8 @@ function renderListKeepScroll(m, y) {
 function setStatus(t) { $('#status').textContent = t; }
 function log(msg) { const el = $('#log'); el.textContent += msg + '\n'; el.scrollTop = el.scrollHeight; }
 async function call(name, data = {}) {
+  // NCEE v60：未通过管理员门禁前不发任何业务请求（分享视图免登录，单独放行）
+  if (window.adminReady && !window.NCEE_SHARE_MODE) await window.adminReady;
   const RECOG = ['parsePage', 'enrichQuestions'];
   data = Object.assign({}, data, { site: location.origin + location.pathname });
   let TARGET = 'nceeSystem';
@@ -1315,11 +1319,43 @@ async function init() {
     document.body.classList.add('share-mode');
     return initShare();
   }
+  const focusId = qs.get('focus');
   if (qs.get('tab') === 'lib') showTab('lib');
   if (qs.get('tab') === 'outline') showTab('outline');
   setStatus('登录中…');
   await loadData(true);
   if (qs.get('openKp') === '1') openKpTree();
+  if (focusId) await locateQuestionInLib(focusId);
+}
+// NCEE v60：从分享定位链接回到题库，自动清除遮挡筛选、全量载入并滚动高亮该题
+async function locateQuestionInLib(id){
+  const key = String(id || '').trim();
+  if (!key) return;
+  let idx = STORE.lib.findIndex(d => String(d.id) === key);
+  if (idx < 0) {
+    ['#libChapter','#libSection','#libSource','#libPart','#libFile','#libDifficulty'].forEach(sel => {
+      const el = $(sel); if (el) el.value = '';
+    });
+    try {
+      const r = await call('listQuestions', { limit: 1000 });
+      if (r && Array.isArray(r.questions)) {
+        STORE.lib = r.questions;
+        if (r.sourceFiles) fillPdfFileSelect(r.sourceFiles);
+        renderList('lib');
+        if (typeof onLibSelChange === 'function') onLibSelChange();
+      }
+    } catch (e) {}
+    idx = STORE.lib.findIndex(d => String(d.id) === key);
+  }
+  showTab('lib');
+  if (idx < 0) { setStatus('未找到定位题目（可能已删除）'); return; }
+  const card = document.querySelectorAll('#libList .card')[idx];
+  if (card) {
+    card.classList.add('locate-hit');
+    try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+    setTimeout(() => card.classList.remove('locate-hit'), 8000);
+  }
+  setStatus('已定位到分享的这道题（第 ' + (idx + 1) + ' 题）');
 }
 
 // NCEE v25：免登录分享视图，只显示题干、图片和选项；不含答案/解析/来源/章节
@@ -2038,7 +2074,8 @@ function cardHtml(m, i) {
 
   // 题干/答案的源码按钮：一键复制、弹窗编辑；题库题目可复制免登录分享链接
   const shareBtn = (m === 'lib' && d.id)
-    ? `<button class="ghost small" onclick="copyShareLink('${m}', ${i})" title="复制仅含题目与选项的分享链接">分享此题</button>`
+    ? `<button class="ghost small" onclick="copyShareLink('${m}', ${i})" title="复制仅含题目与选项的分享链接">分享此题</button>` +
+      `<button class="ghost small" onclick="copyLocateLink('${m}', ${i})" title="复制可回到题库自动定位并高亮此题的管理链接">复制定位链接</button>`
     : '';
   const stemBtns = `<span class="code-tools">
       <button class="ghost small" onclick="copyCode('${m}', ${i}, 'stem')" title="${isNceeMc(d) ? '复制题干与选项源码' : '复制题干源码'}">复制代码</button>
@@ -2173,6 +2210,25 @@ function copyShareLink(m, i) {
       document.body.removeChild(ta);
       log(ok ? '已复制分享链接（无需登录，仅含题目与选项）' : '复制失败，请手动复制');
     }
+  })();
+}
+
+// NCEE v60：复制管理员定位链接（打开后直达题库并高亮该题，分享视图不受影响）
+function copyLocateLink(m, i) {
+  const d = STORE[m][i];
+  if (!d || !d.id) { alert('该题尚未入库，无法定位'); return; }
+  const url = location.origin + location.pathname + '?tab=lib&focus=' + encodeURIComponent(d.id);
+  (async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; } catch (_) {}
+    if (!ok) {
+      const ta = document.createElement('textarea');
+      ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    log(ok ? '已复制定位链接（打开后自动定位到此题）' : '复制失败，请手动复制链接');
   })();
 }
 

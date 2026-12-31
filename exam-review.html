@@ -296,7 +296,7 @@ if (window.__NCEE_INLINE_VIEW) {
 
   // 登录前先遮住页面内容，避免未授权时闪现数据
   const style = document.createElement('style');
-  style.textContent = 'html.admin-locked header, html.admin-locked main { visibility: hidden !important; }';
+  style.textContent = 'html.admin-locked header, html.admin-locked main { display: none !important; }';
   document.head.appendChild(style);
   document.documentElement.classList.add('admin-locked');
 
