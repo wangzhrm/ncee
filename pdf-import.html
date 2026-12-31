@@ -7,7 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <title>NCEE 高考数学 题库</title>
-<!-- NCEE v62 -->
+<!-- NCEE v63 -->
 <script>
   window.NCEE_SHARE_MODE = /[?&]share=/.test(location.search);
   window.NCEE_SHARE_ID = window.NCEE_SHARE_MODE
@@ -2832,7 +2832,7 @@ function addImageUrlRow(containerId, url = '', keepNoUrl = false) {
   box.appendChild(row);
 }
 // NCEE v29 整页图框选：题库「编辑代码 → 框选调整」也以整页图为底图
-function openCropFromCode(containerId, kind, btn) {
+async function openCropFromCode(containerId, kind, btn) {
   const box = document.getElementById(containerId);
   if (!box) return;
   const row = btn.closest('.img-url-row');
@@ -2860,7 +2860,8 @@ function openCropFromCode(containerId, kind, btn) {
     ? (Array.isArray(f.bbox) ? f.bbox.slice() : [100, 100, 900, 900])
     : [0, 0, 1000, 1000];
   FIG_EDITOR.bbox = FIG_EDITOR.initialBbox.slice();
-  // 确认框选后回填输入框；整页图引用一并带上，随「保存」写回 CloudBase
+  FIG_EDITOR.pages = []; FIG_EDITOR.currentPage = null;
+  // 确认框选后回填输入框；整页图引用与页码一并带上，随「保存」写回 CloudBase
   FIG_EDITOR.callback = (dataUrl, bbox, pageRef) => {
     if (!input) return;
     input.value = dataUrl;
@@ -2873,6 +2874,8 @@ function openCropFromCode(containerId, kind, btn) {
       delete input.dataset.pageDataUrl;
       delete input.dataset.pageUrl;
     }
+    if (typeof FIG_EDITOR.currentPage === 'number') input.dataset.pageNo = String(FIG_EDITOR.currentPage);
+    else delete input.dataset.pageNo;
   };
   $('#figEditorTitle').textContent = '框选调整图片 ' + (idx + 1) + '（调整后回填到编辑代码窗口，再点保存）' +
     (usingPage ? ' · 底图=原始整页' : ' · 底图=已存图');
@@ -2886,7 +2889,10 @@ function openCropFromCode(containerId, kind, btn) {
     ? '底图为原始整页，拖动绿色框选要保留的区域；可重新框选整页任意位置。'
     : '当前底图是已裁剪的小图；可点「上传整页图」载入原页后重新框选。';
   $('#figEditorModal').classList.remove('hidden');
-  drawFigBox(); bindFigDrag();
+  drawFigBox(); bindFigDrag(); figEditorRenderNav();
+  const prefer = f.pageNo || figPageNoFromUrl(f.pageUrl || (input && input.dataset.pageUrl)) ||
+    (input && input.dataset.pageNo ? Number(input.dataset.pageNo) : null);
+  await figEditorFetchPages(d, pageSrc, prefer);
 }
 
 function fillImageRows(containerId, figures) {
@@ -2902,6 +2908,7 @@ function fillImageRows(containerId, figures) {
       if (f.bbox) inp.dataset.bbox = JSON.stringify(f.bbox);
       if (f.pageDataUrl) inp.dataset.pageDataUrl = String(f.pageDataUrl);
       else if (f.pageUrl) inp.dataset.pageUrl = String(f.pageUrl);
+      if (f.pageNo != null) inp.dataset.pageNo = String(f.pageNo);
     }
   });
   if (!(figures || []).length) addImageUrlRow(containerId, '');
@@ -2929,6 +2936,7 @@ function collectImages(containerId, oldFigures) {
     // NCEE v29：整页图引用随编辑代码保存，云函数 persistImage 会上传 dataURL / 保留 cloud 引用
     if (inp.dataset.pageDataUrl) { out.pageDataUrl = inp.dataset.pageDataUrl; delete out.pageUrl; }
     else if (inp.dataset.pageUrl) out.pageUrl = inp.dataset.pageUrl;
+    if (inp.dataset.pageNo) out.pageNo = Number(inp.dataset.pageNo);
     list.push(out);
   });
   return { figures: list, map };
@@ -3122,7 +3130,108 @@ function normalizeKpTitle(raw) {
 // ===== NCEE v3：图片手动框选 / 知识点整理 =====
 // NCEE v29 整页图框选：usingPage/pageDataUrl/pageUrl/initialBbox 供「编辑代码」与草稿共用
 const FIG_EDITOR = { m:null, i:null, j:null, kind:'figures', bbox:[100,100,900,900], mode:'store', callback:null,
-  usingPage:false, pageDataUrl:'', pageUrl:'', initialBbox:null };
+  usingPage:false, pageDataUrl:'', pageUrl:'', initialBbox:null,
+  pages:[], currentPage:null };
+// ===== NCEE v63：图片框选弹窗跨页翻页 =====
+function figPageNoFromUrl(u) {
+  const m = String(u || '').match(/[-_]p(\d+)\.(?:jpg|jpeg|png|webp)(?:\?|$)/i);
+  return m ? Number(m[1]) : null;
+}
+function figEditorSetPages(pages, currentPage) {
+  FIG_EDITOR.pages = (pages || []).slice().sort((a,b) => String(a.pageNo).localeCompare(String(b.pageNo), 'zh-CN', { numeric:true }));
+  FIG_EDITOR.currentPage = currentPage;
+  figEditorRenderNav();
+}
+function figEditorRenderNav() {
+  const pages = FIG_EDITOR.pages || [];
+  const idx = pages.findIndex(p => String(p.pageNo) === String(FIG_EDITOR.currentPage));
+  const n = pages.length;
+  const set = (id, delta) => {
+    const b = document.querySelector('#' + id); if (!b) return;
+    const t = idx + delta;
+    b.disabled = idx < 0 || n <= 1 || t < 0 || t >= n;
+  };
+  set('figPrev2', -2); set('figPrev1', -1); set('figNext1', 1); set('figNext2', 2);
+  const sel = document.querySelector('#figPageSel');
+  if (sel) {
+    sel.innerHTML = pages.map(p => '<option value="' + esc(p.pageNo) + '"' +
+      (String(p.pageNo) === String(FIG_EDITOR.currentPage) ? ' selected' : '') + '>第 ' + esc(p.pageNo) + ' 页</option>').join('');
+    sel.disabled = n <= 1;
+  }
+  const hint = document.querySelector('#figPageNavHint');
+  if (hint) hint.textContent = n > 1 ? ('存档 ' + (idx + 1) + ' / ' + n + ' 页 · 可翻到图片所在页重新框选')
+    : (n === 1 ? '仅 1 页存档' : '无存档，可点「载入本地整页图」');
+}
+function figSelectPage(pageNo) {
+  const p = (FIG_EDITOR.pages || []).find(x => String(x.pageNo) === String(pageNo));
+  if (!p) return;
+  FIG_EDITOR.currentPage = p.pageNo;
+  const src = String(p.url || '');
+  FIG_EDITOR.pageDataUrl = /^data:/.test(src) ? src : '';
+  FIG_EDITOR.pageUrl = src && !FIG_EDITOR.pageDataUrl ? src : '';
+  FIG_EDITOR.usingPage = !!src;
+  const img = document.querySelector('#figEditorImg');
+  img.crossOrigin = 'anonymous';
+  img.onload = () => drawFigBox();
+  img.src = src || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  figEditorRenderNav(); drawFigBox();
+  const msg = document.querySelector('#figEditorMsg');
+  if (msg && src) {
+    msg.style.color = '#15803d';
+    msg.textContent = '已切到第 ' + p.pageNo + ' 页，拖动绿色框到图片位置后点「确认框选并保存」。';
+  }
+}
+function figStepPage(delta) {
+  const pages = FIG_EDITOR.pages || [];
+  const idx = pages.findIndex(p => String(p.pageNo) === String(FIG_EDITOR.currentPage));
+  const next = idx + delta;
+  if (idx < 0 || next < 0 || next >= pages.length) return;
+  figSelectPage(pages[next].pageNo);
+}
+function figLoadLocalPages(input) {
+  const files = Array.from(input.files || []); if (!files.length) return;
+  let done = 0; const loaded = [];
+  files.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      loaded.push({ name: file.name, src: String(reader.result || '') });
+      if (++done === files.length) {
+        loaded.sort((a,b) => String(a.name).localeCompare(String(b.name), 'zh-CN', { numeric:true }));
+        const used = new Set((FIG_EDITOR.pages || []).map(p => String(p.pageNo)));
+        let start = (FIG_EDITOR.pages || []).reduce((m, p) => Math.max(m, Number(p.pageNo) || 0), 0) + 1;
+        if (!FIG_EDITOR.pages || !FIG_EDITOR.pages.length) start = 1;
+        loaded.forEach((it, k) => {
+          let no = start + k;
+          while (used.has(String(no))) no++;
+          used.add(String(no));
+          FIG_EDITOR.pages.push({ pageNo: no, url: it.src, local: true });
+        });
+        FIG_EDITOR.pages.sort((a,b) => String(a.pageNo).localeCompare(String(b.pageNo), 'zh-CN', { numeric:true }));
+        const first = FIG_EDITOR.pages.find(p => p.local && p.url === loaded[0].src);
+        if (first) figSelectPage(first.pageNo);
+        FIG_EDITOR.bbox = [0,0,1000,1000]; drawFigBox();
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+  input.value = '';
+}
+async function figEditorFetchPages(d, initialSrc, preferPageNo) {
+  let pages = [];
+  try {
+    const r = await call('getPdfPages', { fileName: d.fileName, fileId: d.sourceFileId, pageNo: d.page, all: true });
+    pages = (r && r.pages) || [];
+  } catch (_) {}
+  if (document.querySelector('#figEditorModal').classList.contains('hidden')) return;
+  const norm = v => String(v || '').trim();
+  const hit = src => pages.find(p => norm(p.url) && norm(p.url) === norm(src));
+  const byNo = no => no != null && pages.find(p => String(p.pageNo) === String(no));
+  let target = byNo(preferPageNo) || hit(initialSrc) || byNo(d.page) || pages[0];
+  if (!pages.length) { pages = [{ pageNo: d.page || '自定义', url: initialSrc || '' }]; target = pages[0]; }
+  figEditorSetPages(pages, target ? target.pageNo : null);
+  if (target && target.url && norm(target.url) !== norm(initialSrc)) figSelectPage(target.pageNo);
+  else { FIG_EDITOR.usingPage = !!target && !!target.url; figEditorRenderNav(); }
+}
 
 function figList(d, kind) {
   if (kind === 'answerFigures') return d.answerFigures || (d.answerFigures = []);
@@ -3133,7 +3242,7 @@ function openFigureEditor(m, i, j, kind) {
   const list = figList(d, kind);
   FIG_EDITOR.m = m; FIG_EDITOR.i = i; FIG_EDITOR.j = j; FIG_EDITOR.kind = kind || 'figures';
   FIG_EDITOR.mode = 'store'; FIG_EDITOR.callback = null;
-  FIG_EDITOR.scrollY = stashScroll();
+  FIG_EDITOR.scrollY = stashScroll(); FIG_EDITOR.pages = []; FIG_EDITOR.currentPage = null;
   const f = j >= 0 ? (list[j] || {}) : {};
   // v20：底图优先「整页图」。有整页图时 bbox 是相对整页的归一化坐标，直接沿用；
   // 旧题没有整页图、只能用已裁剪小图当底图时，把框重置为全图，避免坐标错位。
@@ -3153,7 +3262,10 @@ function openFigureEditor(m, i, j, kind) {
   $('#figEditorMsg').style.color = '#c53030';
   $('#figEditorMsg').textContent = FIG_EDITOR.usingPage ? '' : '该题未存整页原图；可点「上传整页图」载入原页后重新框选并保存。';
   $('#figEditorModal').classList.remove('hidden');
-  drawFigBox(); bindFigDrag();
+  drawFigBox(); bindFigDrag(); figEditorRenderNav();
+  const prefer = f.pageNo || figPageNoFromUrl(f.pageUrl) ||
+    (f._pageDataUrl ? null : figPageNoFromUrl(f.url));
+  figEditorFetchPages(d, pageSrc || src, prefer);
 }
 // v20：本地上传一张整页图当底图（用于已入库、没有整页原图的老题）
 function loadPageImageFile(input) {
@@ -3167,6 +3279,10 @@ function loadPageImageFile(input) {
     FIG_EDITOR.pageUrl = '';
     FIG_EDITOR.bbox = [0,0,1000,1000];
     FIG_EDITOR.initialBbox = [0,0,1000,1000];
+    const cur = (FIG_EDITOR.pages || []).find(p => String(p.pageNo) === String(FIG_EDITOR.currentPage));
+    if (cur) { cur.url = dataUrl; cur.local = true; }
+    else FIG_EDITOR.pages.push({ pageNo: FIG_EDITOR.currentPage || 1, url: dataUrl, local: true });
+    figEditorRenderNav();
     const img = $('#figEditorImg');
     img.onload = () => drawFigBox();
     img.src = dataUrl;
@@ -3178,7 +3294,7 @@ function loadPageImageFile(input) {
   reader.readAsDataURL(file);
   input.value = '';
 }
-function closeFigureEditor() { $('#figEditorModal').classList.add('hidden'); FIG_EDITOR.callback = null; FIG_EDITOR.mode = 'store'; }
+function closeFigureEditor() { $('#figEditorModal').classList.add('hidden'); FIG_EDITOR.callback = null; FIG_EDITOR.mode = 'store'; FIG_EDITOR.pages = []; FIG_EDITOR.currentPage = null; }
 function drawFigBox() {
   const img = $('#figEditorImg'), box = $('#figEditorBox');
   if (!img || !img.naturalWidth) return;
@@ -3266,8 +3382,10 @@ async function applyFigureCrop() {
     f.cropDataUrl = cropped; f.url = cropped;
     // v20：把整页图 dataURL 挂上，云函数 persistImage 会上传并记为 pageUrl，
     // 这样下次「调整图片」还能看到整页重新框选。
-    if (FIG_EDITOR.pageDataUrl) f.pageDataUrl = FIG_EDITOR.pageDataUrl;
+    if (FIG_EDITOR.pageDataUrl) { f.pageDataUrl = FIG_EDITOR.pageDataUrl; delete f.pageUrl; }
+    else if (FIG_EDITOR.pageUrl) { f.pageUrl = FIG_EDITOR.pageUrl; delete f.pageDataUrl; }
     else if (f.pageUrl) f.pageDataUrl = f.pageUrl;   // 已是云端引用，persistImage 原样保留
+    if (typeof FIG_EDITOR.currentPage === 'number') f.pageNo = FIG_EDITOR.currentPage;
     if (m === 'draft' && d._pageDataUrl) f._pageDataUrl = d._pageDataUrl;
     if (j >= 0) list[j] = f; else list.push(f);
     await saveFigureList();
@@ -4599,6 +4717,16 @@ adminReady.then(init).catch(e => setStatus('初始化失败：' + e.message));
   <div class="panel" style="max-width:940px;width:94vw">
     <div class="row"><b id="figEditorTitle">调整图片</b><button class="ghost" style="margin-left:auto" onclick="closeFigureEditor()">关闭</button></div>
     <div class="muted" style="font-size:12px;margin:6px 0">底图是原始整页时，可看清整页并拖动绿色框选要保留的区域，四角可缩放；点「确认框选并保存」即写库（老题若没有整页图，可先「上传整页图」再框选）。滚动下方按钮若看不见，请在弹窗内滚动。</div>
+    <div class="row" id="figEditorNavRow" style="gap:6px;flex-wrap:wrap;margin:6px 0">
+      <button class="ghost small" id="figPrev2" onclick="figStepPage(-2)">« 前2页</button>
+      <button class="ghost small" id="figPrev1" onclick="figStepPage(-1)">‹ 上一页</button>
+      <select id="figPageSel" class="small" onchange="figSelectPage(this.value)" style="max-width:260px"></select>
+      <button class="ghost small" id="figNext1" onclick="figStepPage(1)">下一页 ›</button>
+      <button class="ghost small" id="figNext2" onclick="figStepPage(2)">后2页 »</button>
+      <button class="ghost small" onclick="document.getElementById('figEditorMultiPageFile').click()" title="可一次选择多张本地整页图，按文件名顺序在弹窗内翻阅">载入本地整页图</button>
+      <input type="file" id="figEditorMultiPageFile" accept="image/*" multiple style="display:none" onchange="figLoadLocalPages(this)">
+      <span id="figPageNavHint" class="muted" style="font-size:12px"></span>
+    </div>
     <div id="figEditorStage"><img id="figEditorImg" style="display:block;max-width:100%">
       <div id="figEditorBox" style="position:absolute;border:2px solid #16a34a;background:rgba(22,163,74,.12);cursor:move">
         <i class="fh" data-h="nw"></i><i class="fh" data-h="ne"></i><i class="fh" data-h="sw"></i><i class="fh" data-h="se"></i>
